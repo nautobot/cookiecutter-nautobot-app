@@ -1,1 +1,1 @@
-Fixed the Dependabot auto-merge workflow merging a pull request before every pull request workflow passed or when `poetry.lock` changed more than the named package, and fixed its merge not starting the push workflows on `develop`.
+Fixed the Dependabot auto-merge workflow merging a pull request before every pull request workflow passed, or when it was not a single Dependabot bump of the named package into the default branch, and fixed its merge not starting the push workflows on `develop`.

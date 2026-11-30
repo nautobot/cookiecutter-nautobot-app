@@ -5,7 +5,9 @@
 # so nobody has to review a lock-file change for a package this app does not declare.
 #
 # Eligibility. A pull request is merged only when all of the following are true:
+{%- if not cookiecutter.__commercial %}
 #   - The CI workflow ran for a pull_request event on a dependabot/ branch and succeeded.
+{%- endif %}
 #   - The pull request branch is in this repository, not a fork.
 #   - The pull request was opened by dependabot[bot].
 #   - The pull request changes only poetry.lock, or poetry.lock plus the changes/<PR number>.dependencies
@@ -15,21 +17,17 @@
 #   - The bumped package is not declared in pyproject.toml in any group, according to
 #     `poetry show --top-level` run on the base branch. Declared dependencies are left for a human.
 #   - The pull request head is still the commit CI tested.
-#
 {%- if not cookiecutter.__commercial %}
+#
 # How it runs. The workflow runs twice for each eligible pull request, once after each successful CI run:
-{%- endif %}
 #   1. After CI passes on Dependabot's commit, it commits changes/<PR number>.dependencies containing
-{%- if cookiecutter.__commercial %}
-#      "Updated dependency `<name>` to `<new>`." and pushes it with NTC_LLC_NAUTOBOT_APPS_REPO_WORKFLOW_GH_TOKEN.
-{%- else %}
 #      "Updated dependency `<name>` to `<new>`." and pushes it with GH_NAUTOBOT_BOT_TOKEN.
-{%- endif %}
 #      A push made with GITHUB_TOKEN does not start workflow runs, so CI would never run on the new commit.
 #   2. After CI passes on the fragment commit, it repeats every check, confirms the fragment text, approves
 #      the pull request, and merges it pinned to the tested head commit with --match-head-commit.
 # The merge happens only after CI passes on the final head commit, so it works when develop requires
 # status checks, and the repository's allow_auto_merge setting is not needed.
+{%- endif %}
 #
 # A pull request that is not eligible is left alone: no push, comment, label, or merge, so it needs a
 # maintainer. Dependabot stops rebasing a branch that has a commit it did not author, so a pull request
@@ -154,6 +152,8 @@ jobs:
           PR_NUMBER: "{% raw %}${{ github.event.workflow_run.pull_requests[0].number }}{% endraw %}"
           PR_TITLE: "{% raw %}${{ steps.pr.outputs.title }}{% endraw %}"
           BASE_REF: "{% raw %}${{ steps.pr.outputs.base_ref }}{% endraw %}"
+          DEFAULT_BRANCH: "{% raw %}${{ github.event.repository.default_branch }}{% endraw %}"
+          HEAD_REF: "{% raw %}${{ steps.pr.outputs.head_ref }}{% endraw %}"
           HEAD_SHA: "{% raw %}${{ github.event.workflow_run.head_sha }}{% endraw %}"
         run: |
           set -euo pipefail
@@ -166,6 +166,9 @@ jobs:
             tr 'A-Z' 'a-z' | sed -E 's/[-_.]+/-/g'
           }
 
+          if [ "$BASE_REF" != "$DEFAULT_BRANCH" ]; then
+            refuse "the pull request targets ${BASE_REF}, not the default branch ${DEFAULT_BRANCH}."
+          fi
           title_pattern='^Bump ([^[:space:]]+) from ([^[:space:]]+) to ([^[:space:]]+)$'
           if [[ ! "$PR_TITLE" =~ $title_pattern ]]; then
             refuse "the title does not match 'Bump <name> from <old> to <new>' ($PR_TITLE)."
@@ -190,29 +193,72 @@ jobs:
             refuse "$name is declared in pyproject.toml and needs human review."
           fi
 
-          merge_base=$(gh api "repos/${GITHUB_REPOSITORY}/compare/${BASE_REF}...${HEAD_SHA}" --jq ".merge_base_commit.sha")
+          compare=$(gh api "repos/${GITHUB_REPOSITORY}/compare/${BASE_REF}...${HEAD_SHA}" --jq '.merge_base_commit.sha, .total_commits, (.commits[] | "\(.sha) \(.parents | length) \(.author.login) \(.committer.login) \(.commit.verification.verified)")')
+          merge_base=$(sed -n 1p <<< "$compare")
+          commit_count=$(sed -n 2p <<< "$compare")
+          if [ "$has_fragment" = true ]; then
+            expected_count=2
+          else
+            expected_count=1
+          fi
+          if [ "$commit_count" != "$expected_count" ]; then
+            refuse "the pull request has ${commit_count} commits instead of ${expected_count}."
+          fi
+          dependabot_sha=""
+          while read -r sha parents author committer verified; do
+            if [ "$parents" != 1 ]; then
+              refuse "commit $sha has ${parents} parents."
+            fi
+            if [ "$has_fragment" = true ] && [ "$sha" = "$HEAD_SHA" ]; then
+              continue
+            fi
+            if [ "$author" != "dependabot[bot]" ] || [ "$committer" != "web-flow" ] || [ "$verified" != true ]; then
+              refuse "commit $sha was not made and signed by Dependabot (author $author, committer $committer, verified $verified)."
+            fi
+            dependabot_sha="$sha"
+          done < <(tail -n +3 <<< "$compare")
+          pushes=$(gh api -X GET --paginate "repos/${GITHUB_REPOSITORY}/activity" -f ref="refs/heads/${HEAD_REF}" -F per_page=100 --jq '.[] | "\(.after) \(.actor.login)"')
+          if ! grep -qxF "${dependabot_sha} dependabot[bot]" <<< "$pushes"; then
+            refuse "Dependabot did not push commit ${dependabot_sha} to ${HEAD_REF}."
+          fi
+          if [ "$has_fragment" = true ]; then
+            head_files=$(gh api "repos/${GITHUB_REPOSITORY}/commits/${HEAD_SHA}" --jq '[.files[].filename] | sort | join(",")')
+            if [ "$head_files" != "$fragment" ]; then
+              refuse "the head commit changes more than ${fragment} ($head_files)."
+            fi
+          fi
+
           gh api -H "Accept: application/vnd.github.raw" "repos/${GITHUB_REPOSITORY}/contents/poetry.lock?ref=${merge_base}" > "${RUNNER_TEMP}/base.lock"
           gh api -H "Accept: application/vnd.github.raw" "repos/${GITHUB_REPOSITORY}/contents/poetry.lock?ref=${HEAD_SHA}" > "${RUNNER_TEMP}/head.lock"
           changes=$(python3 - "$(normalize <<< "$name")" "$old_version" "$new_version" "${RUNNER_TEMP}/base.lock" "${RUNNER_TEMP}/head.lock" <<'PYTHON'
           import collections
+          import json
           import re
           import sys
           import tomllib
 
 
-          def packages(path):
+          def load(path):
               with open(path, "rb") as handle:
                   lock = tomllib.load(handle)
-              return collections.Counter(
-                  (re.sub(r"[-_.]+", "-", package["name"].lower()), package["version"]) for package in lock.get("package", [])
-              )
+              packages = lock.pop("package", [])
+              return lock, collections.Counter(json.dumps(package, sort_keys=True) for package in packages)
+
+
+          def pairs(entries):
+              return sorted((re.sub(r"[-_.]+", "-", entry["name"].lower()), entry["version"]) for entry in entries)
 
 
           name, old_version, new_version, base_path, head_path = sys.argv[1:]
-          base, head = packages(base_path), packages(head_path)
-          removed, added = sorted((base - head).elements()), sorted((head - base).elements())
-          if (removed, added) != ([(name, old_version)], [(name, new_version)]):
-              print(f"removed {removed}, added {added}")
+          (base_rest, base), (head_rest, head) = load(base_path), load(head_path)
+          removed = [json.loads(entry) for entry in (base - head).elements()]
+          added = [json.loads(entry) for entry in (head - base).elements()]
+          if base_rest != head_rest:
+              print("the lock changes outside its package entries")
+          elif (pairs(removed), pairs(added)) != ([(name, old_version)], [(name, new_version)]):
+              print(f"changed entries before {pairs(removed)}, after {pairs(added)}")
+          elif {**removed[0], "version": "", "files": []} != {**added[0], "version": "", "files": []}:
+              print(f"the {name} entry changes more than its version and files")
           PYTHON
           )
           if [ -n "$changes" ]; then
@@ -300,7 +346,15 @@ jobs:
 {%- else %}
           GH_TOKEN: "{% raw %}${{ secrets.GH_NAUTOBOT_BOT_TOKEN }}{% endraw %}"
 {%- endif %}
-        run: "gh pr merge \"$PR_NUMBER\" --repo \"$GITHUB_REPOSITORY\" --squash --delete-branch --match-head-commit \"$HEAD_SHA\""
+          DEFAULT_BRANCH: "{% raw %}${{ github.event.repository.default_branch }}{% endraw %}"
+        run: |
+          set -euo pipefail
+          base_ref=$(gh api "repos/${GITHUB_REPOSITORY}/pulls/${PR_NUMBER}" --jq ".base.ref")
+          if [ "$base_ref" != "$DEFAULT_BRANCH" ]; then
+            echo "Not merging: the pull request now targets ${base_ref}, not ${DEFAULT_BRANCH}."
+            exit 1
+          fi
+          gh pr merge "$PR_NUMBER" --repo "$GITHUB_REPOSITORY" --squash --delete-branch --match-head-commit "$HEAD_SHA"
       - name: "Dismiss the approval when the merge fails"
         if: "(failure() || cancelled()) && steps.approve.outputs.review_id != ''"
         env:

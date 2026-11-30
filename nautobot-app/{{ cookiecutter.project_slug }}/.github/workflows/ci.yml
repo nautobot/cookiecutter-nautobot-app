@@ -444,6 +444,8 @@ jobs:
           PR_NUMBER: "{% raw %}${{ github.event.pull_request.number }}{% endraw %}"
           PR_TITLE: "{% raw %}${{ github.event.pull_request.title }}{% endraw %}"
           BASE_REF: "{% raw %}${{ github.base_ref }}{% endraw %}"
+          DEFAULT_BRANCH: "{% raw %}${{ github.event.repository.default_branch }}{% endraw %}"
+          HEAD_REF: "{% raw %}${{ github.head_ref }}{% endraw %}"
           HEAD_SHA: "{% raw %}${{ github.event.pull_request.head.sha }}{% endraw %}"
         run: |
           set -euo pipefail
@@ -456,6 +458,9 @@ jobs:
             tr 'A-Z' 'a-z' | sed -E 's/[-_.]+/-/g'
           }
 
+          if [ "$BASE_REF" != "$DEFAULT_BRANCH" ]; then
+            refuse "the pull request targets ${BASE_REF}, not the default branch ${DEFAULT_BRANCH}."
+          fi
           title_pattern='^Bump ([^[:space:]]+) from ([^[:space:]]+) to ([^[:space:]]+)$'
           if [[ ! "$PR_TITLE" =~ $title_pattern ]]; then
             refuse "the title does not match 'Bump <name> from <old> to <new>' ($PR_TITLE)."
@@ -480,29 +485,72 @@ jobs:
             refuse "$name is declared in pyproject.toml and needs human review."
           fi
 
-          merge_base=$(gh api "repos/${GITHUB_REPOSITORY}/compare/${BASE_REF}...${HEAD_SHA}" --jq ".merge_base_commit.sha")
+          compare=$(gh api "repos/${GITHUB_REPOSITORY}/compare/${BASE_REF}...${HEAD_SHA}" --jq '.merge_base_commit.sha, .total_commits, (.commits[] | "\(.sha) \(.parents | length) \(.author.login) \(.committer.login) \(.commit.verification.verified)")')
+          merge_base=$(sed -n 1p <<< "$compare")
+          commit_count=$(sed -n 2p <<< "$compare")
+          if [ "$has_fragment" = true ]; then
+            expected_count=2
+          else
+            expected_count=1
+          fi
+          if [ "$commit_count" != "$expected_count" ]; then
+            refuse "the pull request has ${commit_count} commits instead of ${expected_count}."
+          fi
+          dependabot_sha=""
+          while read -r sha parents author committer verified; do
+            if [ "$parents" != 1 ]; then
+              refuse "commit $sha has ${parents} parents."
+            fi
+            if [ "$has_fragment" = true ] && [ "$sha" = "$HEAD_SHA" ]; then
+              continue
+            fi
+            if [ "$author" != "dependabot[bot]" ] || [ "$committer" != "web-flow" ] || [ "$verified" != true ]; then
+              refuse "commit $sha was not made and signed by Dependabot (author $author, committer $committer, verified $verified)."
+            fi
+            dependabot_sha="$sha"
+          done < <(tail -n +3 <<< "$compare")
+          pushes=$(gh api -X GET --paginate "repos/${GITHUB_REPOSITORY}/activity" -f ref="refs/heads/${HEAD_REF}" -F per_page=100 --jq '.[] | "\(.after) \(.actor.login)"')
+          if ! grep -qxF "${dependabot_sha} dependabot[bot]" <<< "$pushes"; then
+            refuse "Dependabot did not push commit ${dependabot_sha} to ${HEAD_REF}."
+          fi
+          if [ "$has_fragment" = true ]; then
+            head_files=$(gh api "repos/${GITHUB_REPOSITORY}/commits/${HEAD_SHA}" --jq '[.files[].filename] | sort | join(",")')
+            if [ "$head_files" != "$fragment" ]; then
+              refuse "the head commit changes more than ${fragment} ($head_files)."
+            fi
+          fi
+
           gh api -H "Accept: application/vnd.github.raw" "repos/${GITHUB_REPOSITORY}/contents/poetry.lock?ref=${merge_base}" > "${RUNNER_TEMP}/base.lock"
           gh api -H "Accept: application/vnd.github.raw" "repos/${GITHUB_REPOSITORY}/contents/poetry.lock?ref=${HEAD_SHA}" > "${RUNNER_TEMP}/head.lock"
           changes=$(python3 - "$(normalize <<< "$name")" "$old_version" "$new_version" "${RUNNER_TEMP}/base.lock" "${RUNNER_TEMP}/head.lock" <<'PYTHON'
           import collections
+          import json
           import re
           import sys
           import tomllib
 
 
-          def packages(path):
+          def load(path):
               with open(path, "rb") as handle:
                   lock = tomllib.load(handle)
-              return collections.Counter(
-                  (re.sub(r"[-_.]+", "-", package["name"].lower()), package["version"]) for package in lock.get("package", [])
-              )
+              packages = lock.pop("package", [])
+              return lock, collections.Counter(json.dumps(package, sort_keys=True) for package in packages)
+
+
+          def pairs(entries):
+              return sorted((re.sub(r"[-_.]+", "-", entry["name"].lower()), entry["version"]) for entry in entries)
 
 
           name, old_version, new_version, base_path, head_path = sys.argv[1:]
-          base, head = packages(base_path), packages(head_path)
-          removed, added = sorted((base - head).elements()), sorted((head - base).elements())
-          if (removed, added) != ([(name, old_version)], [(name, new_version)]):
-              print(f"removed {removed}, added {added}")
+          (base_rest, base), (head_rest, head) = load(base_path), load(head_path)
+          removed = [json.loads(entry) for entry in (base - head).elements()]
+          added = [json.loads(entry) for entry in (head - base).elements()]
+          if base_rest != head_rest:
+              print("the lock changes outside its package entries")
+          elif (pairs(removed), pairs(added)) != ([(name, old_version)], [(name, new_version)]):
+              print(f"changed entries before {pairs(removed)}, after {pairs(added)}")
+          elif {**removed[0], "version": "", "files": []} != {**added[0], "version": "", "files": []}:
+              print(f"the {name} entry changes more than its version and files")
           PYTHON
           )
           if [ -n "$changes" ]; then
