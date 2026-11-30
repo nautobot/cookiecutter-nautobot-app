@@ -1,0 +1,3 @@
+Fixed `invoke playwright` in the commercial template so that `--marker` and `--pattern` values with quotes reach pytest unchanged, `--look` accepts a path whose query contains a URL, and the `--look` screenshot filename stays short.
+Fixed `run_command` in all templates so that a command with single quotes keeps them when it runs through `docker compose run`.
+Fixed the Playwright workflow in the commercial template so that its job token can only read the repository contents.

@@ -26,7 +26,7 @@ Set the stack's version in `invoke.yml`, then run `invoke build` and `invoke sta
 ```bash
 invoke start
 invoke playwright                              # the whole suite
-invoke playwright --marker behavioral          # only the behavioral tests
+invoke playwright --marker "not behavioral"    # only tests without the behavioral mark
 invoke playwright --pattern installed          # only tests matching a name
 invoke playwright --url https://nautobot.example.com
 ```
