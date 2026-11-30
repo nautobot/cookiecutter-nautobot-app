@@ -16,10 +16,14 @@ import concurrent.futures
 import json
 import os
 import re
+import shlex
 import shutil
 import sys
 from pathlib import Path
 from time import sleep
+{%- if cookiecutter.__commercial %}
+from urllib.parse import urlsplit
+{%- endif %}
 
 from invoke.collection import Collection
 from invoke.exceptions import Exit, UnexpectedExit
@@ -250,12 +254,10 @@ def playwright(  # noqa: PLR0913,PLR0917
     command = "pytest -p playwright -p base_url --tracing=retain-on-failure --screenshot=only-on-failure"
     if headed:
         command += " --headed"
-    # Double quotes work in both cases. On the host and with `compose exec`, the shell removes
-    # them. With `compose run`, compose splits the single-quoted --entrypoint string on them.
     if pattern:
-        command += f' -k="{pattern}"'
+        command += f" -k={shlex.quote(pattern)}"
     if marker:
-        command += f' -m="{marker}"'
+        command += f" -m={shlex.quote(marker)}"
     # Auto-loading is off so that only the plugins named above load, whatever else the
     # environment happens to have installed.
     command_env = {"PYTEST_DISABLE_PLUGIN_AUTOLOAD": "1"}
@@ -265,7 +267,11 @@ def playwright(  # noqa: PLR0913,PLR0917
     # these explicit paths.
     if look:
         command += " {{ cookiecutter.app_name }}/tests/look"
-        if "://" in look:
+        try:
+            parsed_look = urlsplit(look)
+        except ValueError:
+            parsed_look = None
+        if parsed_look is None or parsed_look.scheme or parsed_look.netloc:
             raise Exit("--look takes a path such as /dcim/devices/; pass the host with --url.", code=1)
         command_env["NAUTOBOT_PLAYWRIGHT_LOOK"] = look if look.startswith("/") else f"/{look}"
     if scratch:
@@ -348,7 +354,7 @@ def run_command(context, command, service="nautobot", **kwargs):
         if service in results.stdout:
             compose_command = f"exec{command_env_args} {service} {command}"
         else:
-            compose_command = f"run{command_env_args} --rm --entrypoint='{command}' {service}"
+            compose_command = f"run{command_env_args} --rm --entrypoint={shlex.quote(command)} {service}"
 
         pty = kwargs.pop("pty", True)
 
