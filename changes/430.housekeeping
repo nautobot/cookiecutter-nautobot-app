@@ -1,0 +1,1 @@
+Reworded the docstring of the commercial template's scratch test package and the help text of `invoke build --playwright`.
