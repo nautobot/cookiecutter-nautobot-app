@@ -363,7 +363,10 @@ def run_command(context, command, service="nautobot", **kwargs):
         "force_rm": "Always remove intermediate containers",
         "cache": "Whether to use Docker's cache when building the image (defaults to enabled)",
 {%- if cookiecutter.__commercial %}
-        "playwright": "Build the playwright image instead. It sits behind a compose profile, so a plain build skips it.",
+        "playwright": (
+            "Build the playwright image instead. The playwright service has a compose profile, "
+            "so a plain `invoke build` does not build it."
+        ),
 {%- endif %}
     }
 )

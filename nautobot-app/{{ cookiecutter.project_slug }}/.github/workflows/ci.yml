@@ -413,9 +413,11 @@ jobs:
     needs: "generate-lockfile"
     if: >
       contains(fromJson('["develop","ltm-1.6"]'), github.base_ref) &&
-      (github.head_ref != 'main') && (!startsWith(github.head_ref, 'release')) &&
-      github.actor != 'dependabot[bot]'
+      (github.head_ref != 'main') && (!startsWith(github.head_ref, 'release'))
     runs-on: "ubuntu-latest"
+    permissions:
+      contents: "read"
+      pull-requests: "read"
     steps:
       - name: "Check out repository code"
         uses: "actions/checkout@v7"
@@ -434,7 +436,35 @@ jobs:
           POETRY_HTTP_BASIC_ARTIFACTORY_PYPI_USERNAME: "{% raw %}${{ secrets.ARTIFACTORY_USERNAME }}{% endraw %}"
           POETRY_HTTP_BASIC_ARTIFACTORY_PYPI_PASSWORD: "{% raw %}${{ secrets.ARTIFACTORY_PASSWORD }}{% endraw %}"
 {%- endif %}
+      - name: "Check whether the Dependabot auto-merge workflow adds the fragment"
+        id: "dependabot"
+        if: "github.actor == 'dependabot[bot]'"
+        env:
+          GH_TOKEN: "{% raw %}${{ secrets.GITHUB_TOKEN }}{% endraw %}"
+          PR_NUMBER: "{% raw %}${{ github.event.pull_request.number }}{% endraw %}"
+          PR_TITLE: "{% raw %}${{ github.event.pull_request.title }}{% endraw %}"
+        run: |
+          set -euo pipefail
+          normalize() {
+            tr 'A-Z' 'a-z' | sed -E 's/[-_.]+/-/g'
+          }
+          title_pattern='^Bump ([^[:space:]]+) from ([^[:space:]]+) to ([^[:space:]]+)$'
+          files=$(gh api "repos/${GITHUB_REPOSITORY}/pulls/${PR_NUMBER}/files" --jq '[.[].filename] | sort | join(",")')
+          eligible=false
+          if [[ "$PR_TITLE" =~ $title_pattern ]] && [ "$files" = "poetry.lock" ]; then
+            name="${BASH_REMATCH[1]}"
+{%- if cookiecutter.__commercial %}
+            top_level=$(poetry show --top-level --with playwright --no-ansi | awk '{print $1}' | normalize)
+{%- else %}
+            top_level=$(poetry show --top-level --no-ansi | awk '{print $1}' | normalize)
+{%- endif %}
+            if ! grep -qxF "$(normalize <<< "$name")" <<< "$top_level"; then
+              eligible=true
+            fi
+          fi
+          echo "eligible=${eligible}" >> "$GITHUB_OUTPUT"
       - name: "Check for changelog entry"
+        if: "steps.dependabot.outputs.eligible != 'true'"
         run: |
           {% raw -%}
           git fetch --no-tags origin +refs/heads/${{ github.base_ref }}:refs/remotes/origin/${{ github.base_ref }}

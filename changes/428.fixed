@@ -1,0 +1,1 @@
+Fixed the `changelog` CI job skipping the changelog fragment check for Dependabot pull requests that the auto-merge workflow does not merge.

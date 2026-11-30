@@ -33,10 +33,6 @@
 # maintainer. Dependabot stops rebasing a branch that has a commit it did not author, so a pull request
 # declined after the fragment was added also needs a maintainer.
 #
-# The changelog job in ci.yml is skipped for dependabot[bot], because Dependabot's pull_request runs have a
-# read-only token and cannot add a fragment. The CI run for the fragment commit is started by the token's
-# account, so the changelog job runs then and finds the fragment.
-#
 # Optional dependency groups. The `poetry show` command below needs a `--with <group>` for every
 # optional group in pyproject.toml. {{ cookiecutter.app_name }}/tests/test_dependabot_automerge.py fails if one
 # is missing.
