@@ -1,0 +1,1 @@
+Added a GitHub Actions workflow to the commercial app template that publishes a development build to JFrog Artifactory every weekday.

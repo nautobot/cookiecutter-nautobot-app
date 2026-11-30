@@ -1,0 +1,117 @@
+---
+name: "Publish Development Build"
+on:  # yamllint disable-line rule:truthy rule:comments
+  schedule:
+    - cron: "0 21 * * 1-5"
+  workflow_dispatch:
+
+concurrency:
+  group: "publish-dev"
+  cancel-in-progress: false
+
+permissions:
+  actions: "read"
+  contents: "read"
+
+env:
+  POETRY_VERSION: "2.1.3"
+  PYTHON_VERSION: "3.12"
+
+jobs:
+  publish:
+    name: "Publish a development build to JFrog Artifactory"
+    if: "github.ref == 'refs/heads/develop'"
+    runs-on: "ubuntu-latest"
+    steps:
+      - uses: "actions/checkout@v7"
+        with:
+          ref: "{% raw %}${{ github.sha }}{% endraw %}"
+          fetch-depth: 0
+
+      - name: "Check for changes since the last publish"
+        id: "changes"
+        env:
+          GH_TOKEN: "{% raw %}${{ secrets.GITHUB_TOKEN }}{% endraw %}"
+        run: |
+          HEAD_SHA="$(git rev-parse HEAD)"
+          LAST_SHA="$(gh run list --workflow publish_dev.yml --branch develop --status success --limit 1 --json headSha --jq '.[0].headSha // ""')"
+          if [ "$HEAD_SHA" = "$LAST_SHA" ]; then
+            echo "::notice::develop has no changes since the last publish (${LAST_SHA:0:7})."
+            echo "skip=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "skip=false" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: "Setup environment"
+        if: "steps.changes.outputs.skip == 'false'"
+        uses: "networktocode/gh-action-setup-poetry-environment@v7"
+        with:
+          poetry-version: "{% raw %}${{ env.POETRY_VERSION }}{% endraw %}"
+          python-version: "{% raw %}${{ env.PYTHON_VERSION }}{% endraw %}"
+          poetry-install-options: "--no-root"
+        # Poetry credentials for the private "artifactory-pypi" package source.
+        env:
+          POETRY_HTTP_BASIC_ARTIFACTORY_PYPI_USERNAME: "{% raw %}${{ secrets.ARTIFACTORY_USERNAME }}{% endraw %}"
+          POETRY_HTTP_BASIC_ARTIFACTORY_PYPI_PASSWORD: "{% raw %}${{ secrets.ARTIFACTORY_PASSWORD }}{% endraw %}"
+
+      - name: "Stamp a development version"
+        id: "version"
+        if: "steps.changes.outputs.skip == 'false'"
+        run: |
+          BASE_VERSION="$(poetry version -s)"
+          BLOCKING_TAG="$(git tag --list 'v*' | poetry run python -c '
+          import sys
+          from packaging.version import InvalidVersion, Version
+
+          base = Version(sys.argv[1])
+          for tag in sys.stdin.read().split():
+              try:
+                  if Version(tag[1:]) >= base:
+                      print(tag)
+                      break
+              except InvalidVersion:
+                  continue
+          ' "${BASE_VERSION}")"
+          if [ -n "${BLOCKING_TAG}" ]; then
+            echo "::notice::${BLOCKING_TAG} is already released and develop is at ${BASE_VERSION}. Merge the post-release PR to bump develop."
+            echo "skip=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+
+          BUILD_NUMBER="$(git rev-list --count --first-parent HEAD)"
+          DEV_VERSION="${BASE_VERSION}.dev${BUILD_NUMBER}"
+          poetry version "${DEV_VERSION}"
+          echo "version=${DEV_VERSION}" >> "$GITHUB_OUTPUT"
+          echo "skip=false" >> "$GITHUB_OUTPUT"
+
+      - name: "Build Documentation"
+        if: "steps.version.outputs.skip == 'false'"
+        run: "poetry run invoke build-and-check-docs"
+        # The docs build runs `invoke` through docker compose, which needs the same Poetry
+        # credentials to build the Nautobot image (tasks.py passes them as BuildKit secrets).
+        env:
+          POETRY_HTTP_BASIC_ARTIFACTORY_PYPI_USERNAME: "{% raw %}${{ secrets.ARTIFACTORY_USERNAME }}{% endraw %}"
+          POETRY_HTTP_BASIC_ARTIFACTORY_PYPI_PASSWORD: "{% raw %}${{ secrets.ARTIFACTORY_PASSWORD }}{% endraw %}"
+
+      - name: "Run Poetry Build"
+        if: "steps.version.outputs.skip == 'false'"
+        run: "poetry build"
+
+      - name: "Publish package distributions to JFrog Artifactory"
+        if: "steps.version.outputs.skip == 'false'"
+        env:
+          POETRY_REPOSITORIES_ARTIFACTORY_URL: "{% raw %}${{ vars.ARTIFACTORY_URL }}{% endraw %}"
+          POETRY_HTTP_BASIC_ARTIFACTORY_USERNAME: "{% raw %}${{ secrets.ARTIFACTORY_USERNAME }}{% endraw %}"
+          POETRY_HTTP_BASIC_ARTIFACTORY_PASSWORD: "{% raw %}${{ secrets.ARTIFACTORY_PASSWORD }}{% endraw %}"
+        run: "poetry publish --repository artifactory --dist-dir dist --skip-existing"
+
+      - name: "Summary"
+        if: "steps.version.outputs.skip == 'false'"
+        env:
+          DEV_VERSION: "{% raw %}${{ steps.version.outputs.version }}{% endraw %}"
+        run: |
+          {
+            echo "### Development build"
+            echo ""
+            echo "Built \`${DEV_VERSION}\`. Poetry uploaded it to JFrog Artifactory, or skipped files that were already there."
+          } >> "$GITHUB_STEP_SUMMARY"
