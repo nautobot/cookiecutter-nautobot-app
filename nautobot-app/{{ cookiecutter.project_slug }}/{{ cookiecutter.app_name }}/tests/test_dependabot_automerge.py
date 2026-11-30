@@ -68,6 +68,32 @@ def _workflow_title_pattern():
     raise AssertionError(f"No `title_pattern='...'` assignment found in {WORKFLOW.name}")
 
 
+def _pull_request_workflows():
+    """Return the names and the file names of the workflows that run on `pull_request` events."""
+    names, files = set(), set()
+    for path in WORKFLOW.parent.glob("*.yml"):
+        with path.open(encoding="utf-8") as handle:
+            workflow = yaml.safe_load(handle)
+        if "pull_request" in workflow.get(True, workflow.get("on", {})):
+            names.add(workflow["name"])
+            files.add(path.name)
+    return names, files
+
+
+def _awaited_workflows():
+    """Return the workflow names that trigger the auto-merge workflow and the workflow files whose runs it checks."""
+    with WORKFLOW.open(encoding="utf-8") as handle:
+        workflow = yaml.safe_load(handle)
+    names = set(workflow.get(True, workflow.get("on", {}))["workflow_run"]["workflows"])
+    files = set()
+    for job in workflow["jobs"].values():
+        for step in job.get("steps", []):
+            match = re.search(r"^\s*for workflow in (.+); do$", step.get("run", ""), re.MULTILINE)
+            if match:
+                files.update(match.group(1).split())
+    return names, files
+
+
 def _bash_match(title, pattern):
     """Match `title` against `pattern` with bash `=~`, as the workflow does; return the groups or None."""
     result = subprocess.run(
@@ -104,3 +130,10 @@ class DependabotAutomergeTest(TestCase):
         pattern = _workflow_title_pattern()
         self.assertEqual(_bash_match("Bump oauthlib from 3.3.1 to 4.0.0", pattern), ("oauthlib", "3.3.1", "4.0.0"))
         self.assertIsNone(_bash_match("Bump the pip group with 3 updates", pattern))
+
+    def test_waits_for_every_pull_request_workflow(self):
+        """The workflow merges only after every workflow that runs on pull requests passed on the final head."""
+        names, files = _pull_request_workflows()
+        awaited_names, awaited_files = _awaited_workflows()
+        self.assertEqual(awaited_names, names, f"`workflow_run.workflows` in {WORKFLOW.name}")
+        self.assertEqual(awaited_files, files, f"`for workflow in ...` in {WORKFLOW.name}")

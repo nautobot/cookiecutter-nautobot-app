@@ -16,7 +16,9 @@
 #     `poetry show --top-level` run on the base branch. Declared dependencies are left for a human.
 #   - The pull request head is still the commit CI tested.
 #
+{%- if not cookiecutter.__commercial %}
 # How it runs. The workflow runs twice for each eligible pull request, once after each successful CI run:
+{%- endif %}
 #   1. After CI passes on Dependabot's commit, it commits changes/<PR number>.dependencies containing
 {%- if cookiecutter.__commercial %}
 #      "Updated dependency `<name>` to `<new>`." and pushes it with NTC_LLC_NAUTOBOT_APPS_REPO_WORKFLOW_GH_TOKEN.
@@ -52,7 +54,7 @@ name: "Dependabot auto-merge"
 
 on: # yamllint disable-line rule:truthy rule:comments
   workflow_run:
-    workflows: ["CI"]
+    workflows: ["CI"{% if cookiecutter.__commercial %}, "Playwright"{% endif %}]
     types:
       - "completed"
 
@@ -61,13 +63,16 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
+{%- if not cookiecutter.__commercial %}
   # Runs twice per pull request. The first run adds the changelog fragment; the push starts a new CI run,
   # and the second run, triggered when that CI run succeeds, finds the fragment and hands off to the merge job.
+{%- endif %}
   changelog-fragment:
     name: "Add changelog fragment"
     runs-on: "ubuntu-latest"
     if: github.event.workflow_run.event == 'pull_request' && github.event.workflow_run.conclusion == 'success' && startsWith(github.event.workflow_run.head_branch, 'dependabot/') && github.event.workflow_run.head_repository.full_name == github.repository # yamllint disable-line rule:quoted-strings rule:comments
     permissions:
+      actions: "read"
       contents: "read"
       pull-requests: "read"
     outputs:
@@ -91,8 +96,8 @@ jobs:
         with:
           poetry-version: "2.5.1"
           poetry-install-options: "--only-root"
-      - name: "Add or verify changelog fragment"
-        id: "fragment"
+      - name: "Check the pull request and its workflow runs"
+        id: "pr"
         env:
           GH_TOKEN: "{% raw %}${{ secrets.GITHUB_TOKEN }}{% endraw %}"
           PR_NUMBER: "{% raw %}${{ github.event.workflow_run.pull_requests[0].number }}{% endraw %}"
@@ -102,64 +107,152 @@ jobs:
 
           decline() {
             echo "Not merging: $1"
-            echo "merge=false" >> "$GITHUB_OUTPUT"
             exit 0
-          }
-          normalize() {
-            tr 'A-Z' 'a-z' | sed -E 's/[-_.]+/-/g'
           }
 
           if [ -z "$PR_NUMBER" ]; then
-            decline "no pull request is associated with this CI run."
+            decline "no pull request is associated with this workflow run."
           fi
 
           pr=$(gh api "repos/${GITHUB_REPOSITORY}/pulls/${PR_NUMBER}")
+          state=$(jq -r ".state" <<< "$pr")
           author=$(jq -r ".user.login" <<< "$pr")
           head_oid=$(jq -r ".head.sha" <<< "$pr")
           head_ref=$(jq -r ".head.ref" <<< "$pr")
+          base_ref=$(jq -r ".base.ref" <<< "$pr")
           title=$(jq -r ".title" <<< "$pr")
+          if [[ "$title" == *$'\n'* ]]; then
+            decline "the title has more than one line."
+          fi
+          if [ "$state" != "open" ]; then
+            decline "the pull request is ${state}."
+          fi
           if [ "$author" != "dependabot[bot]" ]; then
             decline "the pull request was opened by $author, not dependabot[bot]."
           fi
           if [ "$head_oid" != "$TESTED_SHA" ]; then
             decline "the pull request head ($head_oid) is not the commit CI tested ($TESTED_SHA)."
           fi
+          for workflow in ci.yml{% if cookiecutter.__commercial %} playwright.yml{% endif %}; do
+            run=$(gh api "repos/${GITHUB_REPOSITORY}/actions/workflows/${workflow}/runs?head_sha=${TESTED_SHA}&event=pull_request" --jq '.workflow_runs | max_by(.id) | "\(.status) \(.conclusion)"')
+            if [ "$run" != "completed success" ]; then
+              decline "the latest ${workflow} run for ${TESTED_SHA} is not a completed success (${run})."
+            fi
+          done
 
-          # Read and tested by {{ cookiecutter.app_name }}/tests/test_dependabot_automerge.py; keep it a single-quoted one-line assignment.
+          {
+            echo "checked=true"
+            echo "title=${title}"
+            echo "base_ref=${base_ref}"
+            echo "head_ref=${head_ref}"
+          } >> "$GITHUB_OUTPUT"
+      - name: "Check that the pull request bumps one transitive dependency"
+        id: "bump"
+        if: "steps.pr.outputs.checked == 'true'"
+        env:
+          GH_TOKEN: "{% raw %}${{ secrets.GITHUB_TOKEN }}{% endraw %}"
+          PR_NUMBER: "{% raw %}${{ github.event.workflow_run.pull_requests[0].number }}{% endraw %}"
+          PR_TITLE: "{% raw %}${{ steps.pr.outputs.title }}{% endraw %}"
+          BASE_REF: "{% raw %}${{ steps.pr.outputs.base_ref }}{% endraw %}"
+          HEAD_SHA: "{% raw %}${{ github.event.workflow_run.head_sha }}{% endraw %}"
+        run: |
+          set -euo pipefail
+          refuse() {
+            echo "Not a single bump of a transitive dependency: $1"
+            echo "single=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          }
+          normalize() {
+            tr 'A-Z' 'a-z' | sed -E 's/[-_.]+/-/g'
+          }
+
           title_pattern='^Bump ([^[:space:]]+) from ([^[:space:]]+) to ([^[:space:]]+)$'
-          if [[ ! "$title" =~ $title_pattern ]]; then
-            decline "the title does not match 'Bump <name> from <old> to <new>' ($title)."
+          if [[ ! "$PR_TITLE" =~ $title_pattern ]]; then
+            refuse "the title does not match 'Bump <name> from <old> to <new>' ($PR_TITLE)."
           fi
           name="${BASH_REMATCH[1]}"
+          old_version="${BASH_REMATCH[2]}"
           new_version="${BASH_REMATCH[3]}"
 
-          # Lists every dependency declared in pyproject.toml. Each optional group needs its own --with.
-{%- if cookiecutter.__commercial %}
-          top_level=$(poetry show --top-level --with playwright --format json | jq -r ".[].name" | normalize)
-{%- else %}
-          top_level=$(poetry show --top-level --format json | jq -r ".[].name" | normalize)
-{%- endif %}
-          if grep -qxF "$(normalize <<< "$name")" <<< "$top_level"; then
-            decline "$name is declared in pyproject.toml and needs human review."
-          fi
-
-          # Only poetry.lock: first run, add the fragment. poetry.lock plus the fragment: second run, merge.
           fragment="changes/${PR_NUMBER}.dependencies"
           files=$(gh api "repos/${GITHUB_REPOSITORY}/pulls/${PR_NUMBER}/files" --jq '[.[].filename] | sort | join(",")')
           case "$files" in
             "poetry.lock") has_fragment=false ;;
             "${fragment},poetry.lock") has_fragment=true ;;
-            *) decline "the pull request changes files other than poetry.lock and ${fragment} ($files)." ;;
+            *) refuse "the pull request changes files other than poetry.lock and ${fragment} ($files)." ;;
           esac
+{%- if cookiecutter.__commercial %}
+          top_level=$(poetry show --top-level --with playwright --no-ansi | awk '{print $1}' | normalize)
+{%- else %}
+          top_level=$(poetry show --top-level --no-ansi | awk '{print $1}' | normalize)
+{%- endif %}
+          if grep -qxF "$(normalize <<< "$name")" <<< "$top_level"; then
+            refuse "$name is declared in pyproject.toml and needs human review."
+          fi
 
-          git fetch --depth=1 origin "+refs/heads/${head_ref}:refs/remotes/origin/${head_ref}"
-          git switch -c "$head_ref" "origin/${head_ref}"
+          merge_base=$(gh api "repos/${GITHUB_REPOSITORY}/compare/${BASE_REF}...${HEAD_SHA}" --jq ".merge_base_commit.sha")
+          gh api -H "Accept: application/vnd.github.raw" "repos/${GITHUB_REPOSITORY}/contents/poetry.lock?ref=${merge_base}" > "${RUNNER_TEMP}/base.lock"
+          gh api -H "Accept: application/vnd.github.raw" "repos/${GITHUB_REPOSITORY}/contents/poetry.lock?ref=${HEAD_SHA}" > "${RUNNER_TEMP}/head.lock"
+          changes=$(python3 - "$(normalize <<< "$name")" "$old_version" "$new_version" "${RUNNER_TEMP}/base.lock" "${RUNNER_TEMP}/head.lock" <<'PYTHON'
+          import collections
+          import re
+          import sys
+          import tomllib
+
+
+          def packages(path):
+              with open(path, "rb") as handle:
+                  lock = tomllib.load(handle)
+              return collections.Counter(
+                  (re.sub(r"[-_.]+", "-", package["name"].lower()), package["version"]) for package in lock.get("package", [])
+              )
+
+
+          name, old_version, new_version, base_path, head_path = sys.argv[1:]
+          base, head = packages(base_path), packages(head_path)
+          removed, added = sorted((base - head).elements()), sorted((head - base).elements())
+          if (removed, added) != ([(name, old_version)], [(name, new_version)]):
+              print(f"removed {removed}, added {added}")
+          PYTHON
+          )
+          if [ -n "$changes" ]; then
+            refuse "poetry.lock changes more than $name from $old_version to $new_version: $changes."
+          fi
+
+          {
+            echo "single=true"
+            echo "name=${name}"
+            echo "new_version=${new_version}"
+            echo "has_fragment=${has_fragment}"
+          } >> "$GITHUB_OUTPUT"
+      - name: "Add or verify changelog fragment"
+        id: "fragment"
+        if: "steps.bump.outputs.single == 'true'"
+        env:
+          PR_NUMBER: "{% raw %}${{ github.event.workflow_run.pull_requests[0].number }}{% endraw %}"
+          TESTED_SHA: "{% raw %}${{ github.event.workflow_run.head_sha }}{% endraw %}"
+          HEAD_REF: "{% raw %}${{ steps.pr.outputs.head_ref }}{% endraw %}"
+          NAME: "{% raw %}${{ steps.bump.outputs.name }}{% endraw %}"
+          NEW_VERSION: "{% raw %}${{ steps.bump.outputs.new_version }}{% endraw %}"
+          HAS_FRAGMENT: "{% raw %}${{ steps.bump.outputs.has_fragment }}{% endraw %}"
+        run: |
+          set -euo pipefail
+
+          decline() {
+            echo "Not merging: $1"
+            echo "merge=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          }
+
+          fragment="changes/${PR_NUMBER}.dependencies"
+          git fetch --depth=1 origin "+refs/heads/${HEAD_REF}:refs/remotes/origin/${HEAD_REF}"
+          git switch -c "$HEAD_REF" "origin/${HEAD_REF}"
           if [ "$(git rev-parse HEAD)" != "$TESTED_SHA" ]; then
             decline "the branch moved after CI tested it."
           fi
 
-          expected=$(printf 'Updated dependency `%s` to `%s`.' "$name" "$new_version")
-          if [ "$has_fragment" = true ]; then
+          expected=$(printf 'Updated dependency `%s` to `%s`.' "$NAME" "$NEW_VERSION")
+          if [ "$HAS_FRAGMENT" = true ]; then
             if [ "$(cat "$fragment")" != "$expected" ]; then
               decline "${fragment} does not contain the expected text."
             fi
@@ -176,7 +269,7 @@ jobs:
           git -c user.name="github-actions[bot]" \
             -c user.email="41898282+github-actions[bot]@users.noreply.github.com" \
             commit -m "Add changelog fragment for #${PR_NUMBER}"
-          git push origin "HEAD:refs/heads/${head_ref}"
+          git push origin "HEAD:refs/heads/${HEAD_REF}"
           echo "Added ${fragment}; the pull request is merged after CI passes on the new commit."
           echo "merge=false" >> "$GITHUB_OUTPUT"
   merge:
@@ -185,14 +278,35 @@ jobs:
     if: needs.changelog-fragment.outputs.merge == 'true' # yamllint disable-line rule:quoted-strings rule:comments
     runs-on: "ubuntu-latest"
     permissions:
-      contents: "write"
+      contents: "read"
       pull-requests: "write"
     env:
-      GH_TOKEN: "{% raw %}${{ secrets.GITHUB_TOKEN }}{% endraw %}"
       PR_NUMBER: "{% raw %}${{ needs.changelog-fragment.outputs.pr_number }}{% endraw %}"
       HEAD_SHA: "{% raw %}${{ needs.changelog-fragment.outputs.head_sha }}{% endraw %}"
     steps:
       - name: "Approve pull request"
-        run: "gh pr review \"$PR_NUMBER\" --repo \"$GITHUB_REPOSITORY\" --approve"
+        id: "approve"
+        env:
+          GH_TOKEN: "{% raw %}${{ secrets.GITHUB_TOKEN }}{% endraw %}"
+        run: |
+          set -euo pipefail
+          review_id=$(gh api --method POST "repos/${GITHUB_REPOSITORY}/pulls/${PR_NUMBER}/reviews" \
+            -f commit_id="$HEAD_SHA" -f event="APPROVE" --jq ".id")
+          echo "review_id=${review_id}" >> "$GITHUB_OUTPUT"
       - name: "Merge pull request"
+        env:
+{%- if cookiecutter.__commercial %}
+          GH_TOKEN: "{% raw %}${{ secrets.NTC_LLC_NAUTOBOT_APPS_REPO_WORKFLOW_GH_TOKEN }}{% endraw %}"
+{%- else %}
+          GH_TOKEN: "{% raw %}${{ secrets.GH_NAUTOBOT_BOT_TOKEN }}{% endraw %}"
+{%- endif %}
         run: "gh pr merge \"$PR_NUMBER\" --repo \"$GITHUB_REPOSITORY\" --squash --delete-branch --match-head-commit \"$HEAD_SHA\""
+      - name: "Dismiss the approval when the merge fails"
+        if: "(failure() || cancelled()) && steps.approve.outputs.review_id != ''"
+        env:
+          GH_TOKEN: "{% raw %}${{ secrets.GITHUB_TOKEN }}{% endraw %}"
+          REVIEW_ID: "{% raw %}${{ steps.approve.outputs.review_id }}{% endraw %}"
+        run: |
+          gh api --method PUT "repos/${GITHUB_REPOSITORY}/pulls/${PR_NUMBER}/reviews/${REVIEW_ID}/dismissals" \
+            -f message="The merge of ${HEAD_SHA} failed, so this approval does not cover a later commit." \
+            -f event="DISMISS"

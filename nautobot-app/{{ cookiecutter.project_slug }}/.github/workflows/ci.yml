@@ -437,34 +437,86 @@ jobs:
           POETRY_HTTP_BASIC_ARTIFACTORY_PYPI_PASSWORD: "{% raw %}${{ secrets.ARTIFACTORY_PASSWORD }}{% endraw %}"
 {%- endif %}
       - name: "Check whether the Dependabot auto-merge workflow adds the fragment"
-        id: "dependabot"
+        id: "bump"
         if: "github.actor == 'dependabot[bot]'"
         env:
           GH_TOKEN: "{% raw %}${{ secrets.GITHUB_TOKEN }}{% endraw %}"
           PR_NUMBER: "{% raw %}${{ github.event.pull_request.number }}{% endraw %}"
           PR_TITLE: "{% raw %}${{ github.event.pull_request.title }}{% endraw %}"
+          BASE_REF: "{% raw %}${{ github.base_ref }}{% endraw %}"
+          HEAD_SHA: "{% raw %}${{ github.event.pull_request.head.sha }}{% endraw %}"
         run: |
           set -euo pipefail
+          refuse() {
+            echo "Not a single bump of a transitive dependency: $1"
+            echo "single=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          }
           normalize() {
             tr 'A-Z' 'a-z' | sed -E 's/[-_.]+/-/g'
           }
+
           title_pattern='^Bump ([^[:space:]]+) from ([^[:space:]]+) to ([^[:space:]]+)$'
-          files=$(gh api "repos/${GITHUB_REPOSITORY}/pulls/${PR_NUMBER}/files" --jq '[.[].filename] | sort | join(",")')
-          eligible=false
-          if [[ "$PR_TITLE" =~ $title_pattern ]] && [ "$files" = "poetry.lock" ]; then
-            name="${BASH_REMATCH[1]}"
-{%- if cookiecutter.__commercial %}
-            top_level=$(poetry show --top-level --with playwright --no-ansi | awk '{print $1}' | normalize)
-{%- else %}
-            top_level=$(poetry show --top-level --no-ansi | awk '{print $1}' | normalize)
-{%- endif %}
-            if ! grep -qxF "$(normalize <<< "$name")" <<< "$top_level"; then
-              eligible=true
-            fi
+          if [[ ! "$PR_TITLE" =~ $title_pattern ]]; then
+            refuse "the title does not match 'Bump <name> from <old> to <new>' ($PR_TITLE)."
           fi
-          echo "eligible=${eligible}" >> "$GITHUB_OUTPUT"
+          name="${BASH_REMATCH[1]}"
+          old_version="${BASH_REMATCH[2]}"
+          new_version="${BASH_REMATCH[3]}"
+
+          fragment="changes/${PR_NUMBER}.dependencies"
+          files=$(gh api "repos/${GITHUB_REPOSITORY}/pulls/${PR_NUMBER}/files" --jq '[.[].filename] | sort | join(",")')
+          case "$files" in
+            "poetry.lock") has_fragment=false ;;
+            "${fragment},poetry.lock") has_fragment=true ;;
+            *) refuse "the pull request changes files other than poetry.lock and ${fragment} ($files)." ;;
+          esac
+{%- if cookiecutter.__commercial %}
+          top_level=$(poetry show --top-level --with playwright --no-ansi | awk '{print $1}' | normalize)
+{%- else %}
+          top_level=$(poetry show --top-level --no-ansi | awk '{print $1}' | normalize)
+{%- endif %}
+          if grep -qxF "$(normalize <<< "$name")" <<< "$top_level"; then
+            refuse "$name is declared in pyproject.toml and needs human review."
+          fi
+
+          merge_base=$(gh api "repos/${GITHUB_REPOSITORY}/compare/${BASE_REF}...${HEAD_SHA}" --jq ".merge_base_commit.sha")
+          gh api -H "Accept: application/vnd.github.raw" "repos/${GITHUB_REPOSITORY}/contents/poetry.lock?ref=${merge_base}" > "${RUNNER_TEMP}/base.lock"
+          gh api -H "Accept: application/vnd.github.raw" "repos/${GITHUB_REPOSITORY}/contents/poetry.lock?ref=${HEAD_SHA}" > "${RUNNER_TEMP}/head.lock"
+          changes=$(python3 - "$(normalize <<< "$name")" "$old_version" "$new_version" "${RUNNER_TEMP}/base.lock" "${RUNNER_TEMP}/head.lock" <<'PYTHON'
+          import collections
+          import re
+          import sys
+          import tomllib
+
+
+          def packages(path):
+              with open(path, "rb") as handle:
+                  lock = tomllib.load(handle)
+              return collections.Counter(
+                  (re.sub(r"[-_.]+", "-", package["name"].lower()), package["version"]) for package in lock.get("package", [])
+              )
+
+
+          name, old_version, new_version, base_path, head_path = sys.argv[1:]
+          base, head = packages(base_path), packages(head_path)
+          removed, added = sorted((base - head).elements()), sorted((head - base).elements())
+          if (removed, added) != ([(name, old_version)], [(name, new_version)]):
+              print(f"removed {removed}, added {added}")
+          PYTHON
+          )
+          if [ -n "$changes" ]; then
+            refuse "poetry.lock changes more than $name from $old_version to $new_version: $changes."
+          fi
+
+          {
+            echo "single=true"
+            echo "name=${name}"
+            echo "new_version=${new_version}"
+            echo "has_fragment=${has_fragment}"
+          } >> "$GITHUB_OUTPUT"
       - name: "Check for changelog entry"
-        if: "steps.dependabot.outputs.eligible != 'true'"
+        if: "steps.bump.outputs.single != 'true'"
         run: |
           {% raw -%}
           git fetch --no-tags origin +refs/heads/${{ github.base_ref }}:refs/remotes/origin/${{ github.base_ref }}
