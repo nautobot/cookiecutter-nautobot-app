@@ -74,8 +74,8 @@ Browser tests are pytest tests built on the fixtures and page objects Nautobot s
 
 ```bash
 invoke playwright                              # whole suite
-invoke playwright --pattern create             # tests whose name contains "create"
-invoke playwright --marker behavioral          # one pytest mark
+invoke playwright --pattern installed          # tests whose name contains "installed"
+invoke playwright --marker "not behavioral"    # a pytest mark expression
 invoke playwright --url http://host.docker.internal:8080   # a Nautobot on the host machine
 ```
 
