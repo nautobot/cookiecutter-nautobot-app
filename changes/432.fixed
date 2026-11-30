@@ -1,0 +1,1 @@
+Fixed the Dependabot auto-merge workflow approving and merging a pull request before every pull request workflow passed, when its `poetry.lock` changed more than the named package, or with an approval that a later commit could reuse, and fixed its merge not starting the workflows that run on pushes to `develop`.
