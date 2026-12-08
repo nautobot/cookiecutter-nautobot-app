@@ -1,0 +1,1 @@
+Removed tomli dependency declaration. Use tomllib from the Python stdlib instead.
