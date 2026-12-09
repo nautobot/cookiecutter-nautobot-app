@@ -7,8 +7,8 @@ This page provides an overview of the {{ cookiecutter.verbose_name }} app and wh
 
 ## Description
 
-![Main Page](../media/ss_main_page_light.png#only-light)
-![Main Page](../media/ss_main_page_dark.png#only-dark)
+![Main Page](../images/ss_main_page_light.png#only-light)
+![Main Page](../images/ss_main_page_dark.png#only-dark)
 
 ## Audience (User Personas) - Who should use this App?
 
