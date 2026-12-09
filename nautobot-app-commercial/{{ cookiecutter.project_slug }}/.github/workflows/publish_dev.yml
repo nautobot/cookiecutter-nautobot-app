@@ -145,5 +145,5 @@ jobs:
           {
             echo "### Development build"
             echo ""
-            echo "Built \`${DEV_VERSION}\`. Poetry uploaded it to JFrog Artifactory, or skipped files that were already there."
+            echo "Built \`${DEV_VERSION}\` and published it to JFrog Artifactory. \`poetry publish --skip-existing\` skips any file that is already in Artifactory."
           } >> "$GITHUB_STEP_SUMMARY"
