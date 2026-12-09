@@ -1,7 +1,6 @@
 """App Config Schema Generator and Validator."""
 
 import json
-import sys
 import tomllib
 from importlib import import_module
 from os import getenv
