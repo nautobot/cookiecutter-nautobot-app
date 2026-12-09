@@ -86,7 +86,7 @@ jobs:
           POETRY_HTTP_BASIC_ARTIFACTORY_PYPI_USERNAME: "{% raw %}${{ secrets.ARTIFACTORY_USERNAME }}{% endraw %}"
           POETRY_HTTP_BASIC_ARTIFACTORY_PYPI_PASSWORD: "{% raw %}${{ secrets.ARTIFACTORY_PASSWORD }}{% endraw %}"
 
-      - name: "Stamp a development version"
+      - name: "Set a development version in pyproject.toml"
         id: "version"
         if: "steps.changes.outputs.skip == 'false'"
         run: |
