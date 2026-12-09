@@ -65,7 +65,7 @@ namespace.configure(
 {%- if cookiecutter.__commercial %}
             # Nautobot installed in the playwright image, for nautobot.playwright (3.3 or later).
             # It does not have to match nautobot_ver: the stack can run an older release while this is next.
-            "playwright_nautobot_ver": "next",
+            "playwright_nautobot_ver": "develop",
 {%- endif %}
             "project_name": "{{ cookiecutter.app_slug }}",
             "python_ver": "3.12",
@@ -383,7 +383,7 @@ def build(context, force_rm=False, cache=True):
 
     if playwright:
         # `compose run` only builds this image when its tag is missing, and the tag does not change
-        # when Dockerfile-playwright is edited or `next` moves, so this flag rebuilds it explicitly.
+        # when Dockerfile-playwright is edited or `develop` moves, so this flag rebuilds it explicitly.
         version = context.{{ cookiecutter.app_name }}.playwright_nautobot_ver
         print(f"Building the playwright image with Nautobot {version}...")
         docker_compose(context, f"--profile playwright {command} playwright")
