@@ -5,6 +5,7 @@
 #
 # The job does these steps:
 # 1. It stops if develop has no new commits since the last successful run of this workflow.
+#    A manual run with the "force" input set to true does not do this check.
 # 2. It stops if a release tag (vX.Y.Z) is equal to or greater than the version in
 #    pyproject.toml. This occurs after a release, before the post-release PR bumps develop.
 # 3. It sets the version to "<version>.dev<N>". N is the number of first-parent commits
@@ -16,6 +17,11 @@ on:  # yamllint disable-line rule:truthy rule:comments
   schedule:
     - cron: "0 21 * * 1-5"
   workflow_dispatch:
+    inputs:
+      force:
+        description: "Publish again, also when develop has no new commits since the last successful run"
+        type: "boolean"
+        default: false
 
 concurrency:
   group: "publish-dev"
@@ -52,7 +58,13 @@ jobs:
         id: "changes"
         env:
           GH_TOKEN: "{% raw %}${{ secrets.GITHUB_TOKEN }}{% endraw %}"
+          FORCE: "{% raw %}${{ inputs.force }}{% endraw %}"
         run: |
+          if [ "$FORCE" = "true" ]; then
+            echo "::notice::The force input is true. The check for new commits is skipped."
+            echo "skip=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
           HEAD_SHA="$(git rev-parse HEAD)"
           LAST_SHA="$(gh run list --workflow publish_dev.yml --branch develop --status success --limit 1 --json headSha --jq '.[0].headSha // ""')"
           if [ "$HEAD_SHA" = "$LAST_SHA" ]; then
