@@ -1,4 +1,16 @@
 ---
+# Publish a development build of the app from the develop branch to JFrog Artifactory.
+#
+# Triggers: a schedule (21:00 UTC, Monday to Friday) and a manual run (workflow_dispatch).
+#
+# The job does these steps:
+# 1. It stops if develop has no new commits since the last successful run of this workflow.
+# 2. It stops if a release tag (vX.Y.Z) is equal to or greater than the version in
+#    pyproject.toml. This occurs after a release, before the post-release PR bumps develop.
+# 3. It sets the version to "<version>.dev<N>". N is the number of first-parent commits
+#    on develop, so each new commit gets a larger version.
+# 4. It builds the docs and the package, and publishes the package to Artifactory.
+#    `poetry publish --skip-existing` does not upload a file that Artifactory already has.
 name: "Publish Development Build"
 on:  # yamllint disable-line rule:truthy rule:comments
   schedule:
