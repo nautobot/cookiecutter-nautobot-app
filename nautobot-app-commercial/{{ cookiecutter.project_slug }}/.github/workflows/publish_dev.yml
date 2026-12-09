@@ -20,9 +20,17 @@ env:
 jobs:
   publish:
     name: "Publish a development build to JFrog Artifactory"
-    if: "github.ref == 'refs/heads/develop'"
+    # A scheduled run uses the default branch. If that branch is not develop, skip the job.
+    # A manual run from another branch goes to the first step, which fails with an error.
+    if: "github.event_name == 'workflow_dispatch' || github.ref == 'refs/heads/develop'"
     runs-on: "ubuntu-latest"
     steps:
+      - name: "Check that the run is on develop"
+        if: "github.ref != 'refs/heads/develop'"
+        run: |
+          echo "::error::This workflow publishes development builds from develop only. Run it again and select the develop branch (this run used ${GITHUB_REF_NAME})."
+          exit 1
+
       - uses: "actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1"  # v7.0.1
         with:
           ref: "{% raw %}${{ github.sha }}{% endraw %}"
