@@ -64,7 +64,7 @@ namespace.configure(
             "nautobot_ver": "{{ min_nautobot_version }}",
 {%- if cookiecutter.__commercial %}
             # Nautobot installed in the playwright image, for nautobot.playwright (3.3 or later).
-            # It does not have to match nautobot_ver: the stack can run an older release while this is next.
+            # It does not have to match nautobot_ver: the stack can run an older release while this is develop.
             "playwright_nautobot_ver": "develop",
 {%- endif %}
             "project_name": "{{ cookiecutter.app_slug }}",
