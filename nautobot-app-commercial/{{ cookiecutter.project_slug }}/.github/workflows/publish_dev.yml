@@ -68,7 +68,7 @@ jobs:
           HEAD_SHA="$(git rev-parse HEAD)"
           LAST_SHA="$(gh run list --workflow publish_dev.yml --branch develop --status success --limit 1 --json headSha --jq '.[0].headSha // ""')"
           if [ "$HEAD_SHA" = "$LAST_SHA" ]; then
-            echo "::notice::develop has no changes since the last publish (${LAST_SHA:0:7})."
+            echo "::notice::develop has no new commits since the last successful run of this workflow (${LAST_SHA:0:7})."
             echo "skip=true" >> "$GITHUB_OUTPUT"
           else
             echo "skip=false" >> "$GITHUB_OUTPUT"
