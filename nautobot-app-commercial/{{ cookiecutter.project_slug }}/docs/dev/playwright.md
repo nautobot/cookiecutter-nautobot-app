@@ -5,7 +5,7 @@ Browser tests for this app are in `{{ cookiecutter.app_name }}/tests/integration
 !!! note
     Write each test directly, like the ones already in `{{ cookiecutter.app_name }}/tests/integration/`. Do not add base classes or shared helpers for other apps to reuse. How app browser tests should be shared between repositories has not been decided yet.
 
-The process running pytest imports `nautobot.playwright`, which was added in Nautobot 3.3. The instance under test does not need it. The suite, `--look` and scratch tests run against the default development stack at `nautobot_ver`. The `playwright` image installs its own Nautobot for the client. `playwright_nautobot_ver` in `invoke.yml` sets that version. It is `next` until 3.3 is released, and it does not have to match `nautobot_ver`.
+The process running pytest imports `nautobot.playwright`, which was added in Nautobot 3.3. The instance under test does not need it. The suite, `--look` and scratch tests run against the default development stack at `nautobot_ver`. The `playwright` image installs its own Nautobot for the client. `playwright_nautobot_ver` in `invoke.yml` sets that version. It is `develop`, so a page object or fixture merged into core `develop` is used by the next image build. It does not have to match `nautobot_ver`.
 
 ## Test against another Nautobot version
 
@@ -31,18 +31,18 @@ invoke playwright --pattern installed          # only tests matching a name
 invoke playwright --url https://nautobot.example.com
 ```
 
-`invoke playwright` builds the `playwright` image only when no image with its tag exists. The tag is made from `playwright_nautobot_ver` and the locked pytest and Playwright versions, so changing any of those builds a new image on the next run. Editing `Dockerfile-playwright` does not change the tag, so run `invoke build --playwright` after an edit. Because `next` changes over time, picking up a newer `next` needs `invoke build --playwright --no-cache`. Without it, Docker reuses the cached layer that installed an older `next`, even one cached by another app built from the same Dockerfile.
+`invoke playwright` builds the `playwright` image only when no image with its tag exists. The tag is made from `playwright_nautobot_ver` and the locked pytest and Playwright versions, so changing any of those builds a new image on the next run. Editing `Dockerfile-playwright` does not change the tag, so run `invoke build --playwright` after an edit. Because `develop` changes over time, picking up a newer `develop` needs `invoke build --playwright --no-cache`. Without it, Docker reuses the cached layer that installed an older `develop`, even one cached by another app built from the same Dockerfile.
 
 **On the host.** With `local` true pytest runs on your machine. Headed mode, the Playwright inspector and codegen only work here.
 
 ```bash
 poetry install --with playwright
-poetry run pip install "nautobot @ git+https://github.com/nautobot/nautobot.git@next"
+poetry run pip install "nautobot @ git+https://github.com/nautobot/nautobot.git@develop"
 poetry run playwright install chromium
 invoke playwright --headed
 ```
 
-The second line is the host equivalent of `playwright_nautobot_ver`, needed until 3.3 is released. `poetry.lock` pins the app's own Nautobot, which has no `nautobot.playwright` before 3.3, so without it pytest fails at import before collecting a test. It replaces Nautobot in the virtualenv only and changes no file in the repository. A later `poetry install` puts the locked version back.
+The second line is the host equivalent of `playwright_nautobot_ver`. Skip it when `poetry.lock` pins Nautobot 3.3 or later. An older locked Nautobot has no `nautobot.playwright`, so without the line pytest fails at import before collecting a test. It replaces Nautobot in the virtualenv only and changes no file in the repository. A later `poetry install` puts the locked version back.
 
 By default the host run expects `http://localhost:8080`, which is where the development stack publishes Nautobot. Either way the tests log in as `admin`/`admin` and use the development API token. Override any of that with `--url`, `--username`, `--password` and `--token`, or with the matching `NAUTOBOT_PLAYWRIGHT_*` environment variables.
 
@@ -91,4 +91,4 @@ If any other app would want the same thing, it belongs in Nautobot rather than h
 
 ## Further reading
 
-Nautobot's own guide to writing these tests covers the page objects, the fixtures, and when to assert with `expect` rather than `assert`. It is [playwright-testing.md](https://github.com/nautobot/nautobot/blob/next/nautobot/docs/development/core/playwright-testing.md) on Nautobot's `next` branch.
+Nautobot's own guide to writing these tests covers the page objects, the fixtures, and when to assert with `expect` rather than `assert`. It is [Writing Playwright Tests](https://github.com/nautobot/nautobot/blob/develop/nautobot/docs/development/core/playwright-writing-tests.md) on Nautobot's `develop` branch. [Playwright Testing](https://github.com/nautobot/nautobot/blob/develop/nautobot/docs/development/core/playwright-testing.md) covers how core runs the suite.
