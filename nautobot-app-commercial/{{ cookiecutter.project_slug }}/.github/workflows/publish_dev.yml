@@ -52,7 +52,7 @@ jobs:
 
       - name: "Setup environment"
         if: "steps.changes.outputs.skip == 'false'"
-        uses: "networktocode/gh-action-setup-poetry-environment@v7"
+        uses: "networktocode/gh-action-setup-poetry-environment@c31e438e32194e3ef5779152713dd570f2dfc511"  # v7.2
         with:
           poetry-version: "{% raw %}${{ env.POETRY_VERSION }}{% endraw %}"
           python-version: "{% raw %}${{ env.PYTHON_VERSION }}{% endraw %}"
