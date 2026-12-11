@@ -6,7 +6,7 @@ This page describes how to upgrade this app in an existing Nautobot installation
 
 1. Read the [Release Notes](release_notes/index.md) for every version between your version and the new one. Check for breaking changes and new requirements.
 2. Check the [Compatibility Matrix](compatibility_matrix.md). Make sure that the new version supports your Nautobot version.
-3. Back up the Nautobot database.
+3. [Back up the Nautobot database.](https://docs.nautobot.com/projects/core/en/stable/user-guide/administration/upgrading/database-backup/)
 4. Upgrade the package:
 
     ```shell
