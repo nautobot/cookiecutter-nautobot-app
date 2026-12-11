@@ -1,0 +1,2 @@
+Moved docs screenshot placeholder symlinks to the `images` folder and removed the duplicate `media` folder.
+Updated the `docs/admin/upgrade` page with more explicit step-by-step Nautobot upgrade instructions.
