@@ -17,7 +17,6 @@ ignore: |
   nautobot-app/{{ cookiecutter.project_slug }}/development/docker-compose.base.yml
   nautobot-app/{{ cookiecutter.project_slug }}/development/docker-compose.dev.yml
   nautobot-app/{{ cookiecutter.project_slug }}/.github/workflows/ci.yml
-  nautobot-app/{{ cookiecutter.project_slug }}/.github/workflows/dependabot_automerge.yml
   nautobot-app-chatops/{{ cookiecutter.project_slug }}/invoke.mysql.yml
   nautobot-app-chatops/{{ cookiecutter.project_slug }}/invoke.example.yml
   nautobot-app-chatops/{{ cookiecutter.project_slug }}/invoke.mattermost.yml
@@ -25,18 +24,15 @@ ignore: |
   nautobot-app-chatops/{{ cookiecutter.project_slug }}/development/docker-compose.base.yml
   nautobot-app-chatops/{{ cookiecutter.project_slug }}/development/docker-compose.dev.yml
   nautobot-app-chatops/{{ cookiecutter.project_slug }}/.github/workflows/ci.yml
-  nautobot-app-chatops/{{ cookiecutter.project_slug }}/.github/workflows/dependabot_automerge.yml
   nautobot-app-ssot/{{ cookiecutter.project_slug }}/invoke.mysql.yml
   nautobot-app-ssot/{{ cookiecutter.project_slug }}/invoke.example.yml
   nautobot-app-ssot/{{ cookiecutter.project_slug }}/mkdocs.yml
   nautobot-app-ssot/{{ cookiecutter.project_slug }}/development/docker-compose.base.yml
   nautobot-app-ssot/{{ cookiecutter.project_slug }}/development/docker-compose.dev.yml
   nautobot-app-ssot/{{ cookiecutter.project_slug }}/.github/workflows/ci.yml
-  nautobot-app-ssot/{{ cookiecutter.project_slug }}/.github/workflows/dependabot_automerge.yml
   nautobot-app-commercial/{{ cookiecutter.project_slug }}/invoke.mysql.yml
   nautobot-app-commercial/{{ cookiecutter.project_slug }}/invoke.example.yml
   nautobot-app-commercial/{{ cookiecutter.project_slug }}/mkdocs.yml
   nautobot-app-commercial/{{ cookiecutter.project_slug }}/development/docker-compose.base.yml
   nautobot-app-commercial/{{ cookiecutter.project_slug }}/development/docker-compose.dev.yml
   nautobot-app-commercial/{{ cookiecutter.project_slug }}/.github/workflows/ci.yml
-  nautobot-app-commercial/{{ cookiecutter.project_slug }}/.github/workflows/dependabot_automerge.yml

@@ -1,0 +1,1 @@
+Removed baked-cookie GitHub Actions dependency on having a `GH_NAUTOBOT_BOT_TOKEN` secret or similar.
