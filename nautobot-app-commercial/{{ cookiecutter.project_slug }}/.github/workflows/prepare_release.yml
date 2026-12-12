@@ -142,10 +142,22 @@ jobs:
           TOWNCRIER_NOTES=$(poetry run towncrier build --version "{% raw %}${{ env.NEW_VERSION }}{% endraw %}" --date "{% raw %}${{ env.RELEASE_DATE }}{% endraw %}" --draft)
 
           # 2. Call GitHub API to generate raw notes
+          # The API rejects a previous_tag_name that is not an existing tag, so send it
+          # only when the tag exists. When the repo has no tags, PREVIOUS_TAG is the SHA
+          # of the first commit; leave previous_tag_name out in that case. If the user
+          # entered a previous_version that is not a tag, fail the job.
+          PREV_TAG_ARGS=()
+          if git rev-parse -q --verify "refs/tags/{% raw %}${{ env.PREVIOUS_TAG }}{% endraw %}" > /dev/null; then
+            PREV_TAG_ARGS=(-f previous_tag_name="{% raw %}${{ env.PREVIOUS_TAG }}{% endraw %}")
+          elif [ -n "{% raw %}${{ github.event.inputs.previous_version }}{% endraw %}" ]; then
+            echo "::error::previous_version '{% raw %}${{ github.event.inputs.previous_version }}{% endraw %}' is not a tag."
+            exit 1
+          fi
+
           RAW_GH_NOTES=$(gh api /repos/{% raw %}${{ github.repository }}{% endraw %}/releases/generate-notes \
             -f tag_name="v{% raw %}${{ env.NEW_VERSION }}{% endraw %}" \
             -f target_commitish="{% raw %}${{ github.event.inputs['target_branch'] == 'main' && 'develop' || github.event.inputs['target_branch'] }}{% endraw %}" \
-            -f previous_tag_name="{% raw %}${{ env.PREVIOUS_TAG }}{% endraw %}" --jq '.body')
+            "${PREV_TAG_ARGS[@]}" --jq '.body')
 
           # 3. Parse usernames (Regex match)
           # We use grep to find "@user" patterns, sort, and uniq them
