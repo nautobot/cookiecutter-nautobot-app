@@ -1,0 +1,1 @@
+Added the Cloud compatibility workflow to the commercial app template. On every pull request it runs the app-compatibility harness from the released `ncloud-nautobot` image against the checkout and reports the result as a check. The check fails when the app does not install, start or serve on the Cloud image, and it is not required unless a repo makes it so.
