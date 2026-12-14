@@ -1,7 +1,7 @@
 ---
 # Publish a development build of the app from the develop branch to JFrog Artifactory.
 #
-# Triggers: a schedule (06:00 UTC, Tuesday to Saturday) and a manual run (workflow_dispatch).
+# Triggers: a schedule (06:00 UTC, Tuesday to Saturday) or a manual run (workflow_dispatch).
 #
 # The job does these steps:
 # 1. It stops if develop has no new commits since the last successful run of this workflow.
