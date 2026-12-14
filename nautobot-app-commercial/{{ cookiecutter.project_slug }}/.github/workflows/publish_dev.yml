@@ -91,19 +91,14 @@ jobs:
         if: "steps.changes.outputs.skip == 'false'"
         run: |
           BASE_VERSION="$(poetry version -s)"
-          BLOCKING_TAG="$(git tag --list 'v*' | poetry run python -c '
-          import sys
-          from packaging.version import InvalidVersion, Version
-
-          base = Version(sys.argv[1])
-          for tag in sys.stdin.read().split():
-              try:
-                  if Version(tag[1:]) >= base:
-                      print(tag)
-                      break
-              except InvalidVersion:
-                  continue
-          ' "${BASE_VERSION}")"
+          BLOCKING_TAG=""
+          for TAG in $(git tag --list 'v*' | grep -E '^v[0-9]+\.[0-9]+\.[0-9]+$'); do
+            # sort -V puts the lower version first. If that is BASE_VERSION, the tag is equal or greater.
+            if [ "$(printf '%s\n%s\n' "${BASE_VERSION}" "${TAG#v}" | sort -V | head -n 1)" = "${BASE_VERSION}" ]; then
+              BLOCKING_TAG="${TAG}"
+              break
+            fi
+          done
           if [ -n "${BLOCKING_TAG}" ]; then
             echo "::notice::${BLOCKING_TAG} is already released, and the version on develop is still ${BASE_VERSION}. Merge the post-release PR to bump the version on develop."
             echo "skip=true" >> "$GITHUB_OUTPUT"
