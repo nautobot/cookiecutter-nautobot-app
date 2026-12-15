@@ -81,7 +81,7 @@ invoke playwright --url http://host.docker.internal:8080   # a Nautobot on the h
 
 ## Gotchas
 
-- **The instance does not need Nautobot 3.3.** The default development stack works. Only the process running pytest needs `nautobot.playwright` (3.3 or later). The `playwright` image installs it from `playwright_nautobot_ver` in `invoke.yml`, `next` by default.
+- **The instance does not need Nautobot 3.3.** The default development stack works. Only the process running pytest needs `nautobot.playwright` (3.3 or later). The `playwright` image installs it from `playwright_nautobot_ver` in `invoke.yml`, `develop` by default.
 - **Rebuilding the playwright image** needs `invoke build --playwright`. Plain `invoke build` skips it, and `invoke playwright` builds it only when its tag is missing.
 - **The dev stack must be running** (`invoke start`). Ask the user to start it, or for a `--url` to another instance, rather than starting it yourself, because `invoke start` builds images. The `playwright` service itself does not need to be up: `invoke playwright` starts a one-off container when it is not.
 - After `page.goto(...)`, wait for the element you will read or screenshot, for example

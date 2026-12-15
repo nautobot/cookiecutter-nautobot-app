@@ -182,7 +182,7 @@ jobs:
 
       - name: "Create Pull Request"
         env:
-          GH_TOKEN: "{% raw %}${{ secrets.NTC_LLC_NAUTOBOT_APPS_REPO_WORKFLOW_GH_TOKEN }}{% endraw %}"
+          GH_TOKEN: "{% raw %}${{ secrets.GITHUB_TOKEN }}{% endraw %}"
         run: |
           gh pr create \
             --title "Release v{% raw %}${{ env.NEW_VERSION }}{% endraw %}" \
@@ -192,7 +192,7 @@ jobs:
 
       - name: "Create Draft Release"
         env:
-          GH_TOKEN: "{% raw %}${{ secrets.NTC_LLC_NAUTOBOT_APPS_REPO_WORKFLOW_GH_TOKEN }}{% endraw %}"
+          GH_TOKEN: "{% raw %}${{ secrets.GITHUB_TOKEN }}{% endraw %}"
         run: |
           if [[ "{% raw %}${{ github.event.inputs.bump_rule }}{% endraw %}" == "prerelease" ]]; then
             RELEASE_FLAGS="--prerelease"

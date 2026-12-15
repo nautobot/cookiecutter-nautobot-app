@@ -1,0 +1,1 @@
+Replaced symlinked `.gitignore` files (which are no longer supported by Git 2.32+) with duplicated files.

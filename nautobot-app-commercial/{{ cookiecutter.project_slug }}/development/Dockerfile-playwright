@@ -9,7 +9,7 @@ ARG PLAYWRIGHT_VER
 # The tests import nautobot.playwright, so Nautobot 3.3 or later is installed here. It is the
 # test client only. The stack it tests can run an older version. A release version is installed
 # from PyPI; any other value is treated as a git ref.
-ARG PLAYWRIGHT_NAUTOBOT_VER="next"
+ARG PLAYWRIGHT_NAUTOBOT_VER="develop"
 # tasks.py passes the versions from poetry.lock, so a `local: true` run and the container use the
 # same versions.
 ARG PYTEST_VER
