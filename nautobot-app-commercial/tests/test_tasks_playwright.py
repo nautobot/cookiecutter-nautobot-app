@@ -27,6 +27,16 @@ NOT_A_PATH = {
     "host-without-scheme": "localhost:8080/dcim/devices/",
     "protocol-relative": "//localhost:8080/dcim/devices/",
     "malformed-ipv6-host": "http://[::1:8080/dcim/devices/",
+    "ipv4-host-with-port": "127.0.0.1:8080/dcim/devices/",
+    "ipv4-host": "127.0.0.1/dcim/devices/",
+    "ipv6-host-with-port": "[::1]:8080/dcim/devices/",
+    "dotted-host": "nautobot.example.com/dcim/devices/",
+}
+LOOK_PATHS = {
+    "query-with-url": ("/extras/webhooks/?q=https://example.com", "/extras/webhooks/?q=https://example.com"),
+    "no-leading-slash": ("dcim/devices/", "/dcim/devices/"),
+    "dotted-query": ("dcim/devices/?name=sw1.example.com", "/dcim/devices/?name=sw1.example.com"),
+    "ip-after-leading-slash": ("/127.0.0.1:8080/dcim/devices/", "/127.0.0.1:8080/dcim/devices/"),
 }
 
 
@@ -112,15 +122,15 @@ def test_playwright_look_exits_for_anything_but_a_path(baked_tasks, look):
     assert exit_info.value.code == 1
 
 
-def test_playwright_look_accepts_a_path_whose_query_contains_a_url(baked_tasks):
+@pytest.mark.parametrize(("look", "look_path"), LOOK_PATHS.values(), ids=LOOK_PATHS.keys())
+def test_playwright_look_accepts_a_path(baked_tasks, look, look_path):
     write_lock(baked_tasks, PLAYWRIGHT_LOCK)
     context = task_context(baked_tasks, local=True, run=Result())
-    look = "/extras/webhooks/?q=https://example.com"
 
     baked_tasks.playwright(context, look=look)
 
     run_env = context.run.call_args.kwargs["env"]  # pylint: disable=no-member
-    assert run_env["NAUTOBOT_PLAYWRIGHT_LOOK"] == look
+    assert run_env["NAUTOBOT_PLAYWRIGHT_LOOK"] == look_path
 
 
 @pytest.mark.parametrize("run_mode", RUN_MODES.values(), ids=RUN_MODES.keys())

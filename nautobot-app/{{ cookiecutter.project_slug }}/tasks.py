@@ -271,7 +271,15 @@ def playwright(  # noqa: PLR0913,PLR0917
             parsed_look = urlsplit(look)
         except ValueError:
             parsed_look = None
-        if parsed_look is None or parsed_look.scheme or parsed_look.netloc:
+        first_segment = "" if parsed_look is None or look.startswith("/") else parsed_look.path.split("/", 1)[0]
+        if (
+            parsed_look is None
+            or parsed_look.scheme
+            or parsed_look.netloc
+            or "." in first_segment
+            or ":" in first_segment
+            or first_segment.startswith("[")
+        ):
             raise Exit("--look takes a path such as /dcim/devices/; pass the host with --url.", code=1)
         command_env["NAUTOBOT_PLAYWRIGHT_LOOK"] = look if look.startswith("/") else f"/{look}"
     if scratch:
