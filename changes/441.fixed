@@ -1,0 +1,1 @@
+Fixed the chatops template's development `nautobot_config.py` so that it no longer enables `nautobot_capacity_metrics`. `nautobot-chatops` 4.2.0 does not install that app, so Nautobot did not start in a newly baked project.
