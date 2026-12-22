@@ -6,6 +6,7 @@ uses no API token and writes nothing to the instance. The report is printed, so 
 pytest with `-s`.
 """
 
+import hashlib
 import os
 import re
 from pathlib import Path
@@ -15,6 +16,7 @@ from nautobot.playwright.base_page import BasePage
 TEXT_LIMIT = int(os.environ.get("NAUTOBOT_PLAYWRIGHT_LOOK_CHARS", "4000"))
 # Responses at or above this status are listed as problems.
 ERROR_STATUS = 400
+SLUG_CHARS = 60
 
 
 def test_look(auth_page, base_url):
@@ -43,9 +45,10 @@ def test_look(auth_page, base_url):
     response = auth_page.goto(f"{base_url}{path}")
     BasePage(auth_page, base_url).wait_for_load()
 
-    slug = re.sub(r"[^a-z0-9]+", "-", path.lower()).strip("-") or "root"
+    slug = re.sub(r"[^a-z0-9]+", "-", path.lower()).strip("-")[:SLUG_CHARS].rstrip("-") or "root"
+    digest = hashlib.sha256(path.encode()).hexdigest()[:12]
     # Save to screenshots/, which persists between runs; pytest clears test-results/ every session.
-    screenshot = Path("screenshots") / f"look-{slug}.png"
+    screenshot = Path("screenshots") / f"look-{slug}-{digest}.png"
     screenshot.parent.mkdir(exist_ok=True)
     auth_page.screenshot(path=str(screenshot), full_page=True)
 
