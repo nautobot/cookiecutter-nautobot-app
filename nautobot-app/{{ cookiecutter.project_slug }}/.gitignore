@@ -308,11 +308,12 @@ invoke.yml
 public
 /compose.yaml
 /dump.sql
+.service_ports.json
 /{{ cookiecutter.app_name }}/static/{{ cookiecutter.app_name }}/docs
 
-# Claude Code
-CLAUDE.md
-.claude/
+# Claude Code local settings
+.claude/settings.local.json
+CLAUDE.local.md
 
 # OpenAI Codex CLI
 AGENTS.md
@@ -335,3 +336,10 @@ GEMINI.md
 .ollama/
 # https://github.com/kirodotdev/Kiro
 .kiro/
+{%- if cookiecutter.__commercial %}
+
+# Playwright traces and screenshots for failed tests (invoke playwright)
+test-results/
+# Screenshots from invoke playwright --look and scratch tests
+screenshots/
+{%- endif %}

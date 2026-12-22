@@ -35,7 +35,7 @@ jobs:
     runs-on: "ubuntu-latest"
     steps:
       - name: "Checkout code"
-        uses: "actions/checkout@v4"
+        uses: "actions/checkout@v7"
         with:
           # If target_branch is 'main', use 'develop' as the source branch. Otherwise, the source and target branch are the same.
           ref: "{% raw %}${{ github.event.inputs['target_branch'] == 'main' && 'develop' || github.event.inputs['target_branch'] }}{% endraw %}"
@@ -46,6 +46,11 @@ jobs:
         with:
           poetry-version: "2.1.3"
           poetry-install-options: "--with dev"
+        # Poetry credentials for the private "artifactory-pypi" package source, scoped to the
+        # steps that resolve/install dependencies via Poetry.
+        env:
+          POETRY_HTTP_BASIC_ARTIFACTORY_PYPI_USERNAME: "{% raw %}${{ secrets.ARTIFACTORY_USERNAME }}{% endraw %}"
+          POETRY_HTTP_BASIC_ARTIFACTORY_PYPI_PASSWORD: "{% raw %}${{ secrets.ARTIFACTORY_PASSWORD }}{% endraw %}"
 
       - name: "Validate Branch and Tags"
         run: |
@@ -124,6 +129,9 @@ jobs:
           git checkout -b "{% raw %}${{ env.RELEASE_BRANCH }}{% endraw %}"
 
       - name: "Regenerate poetry.lock"
+        env:
+          POETRY_HTTP_BASIC_ARTIFACTORY_PYPI_USERNAME: "{% raw %}${{ secrets.ARTIFACTORY_USERNAME }}{% endraw %}"
+          POETRY_HTTP_BASIC_ARTIFACTORY_PYPI_PASSWORD: "{% raw %}${{ secrets.ARTIFACTORY_PASSWORD }}{% endraw %}"
         run: "poetry lock --regenerate"
 
       - name: "Generate Github Release Notes"
@@ -134,10 +142,22 @@ jobs:
           TOWNCRIER_NOTES=$(poetry run towncrier build --version "{% raw %}${{ env.NEW_VERSION }}{% endraw %}" --date "{% raw %}${{ env.RELEASE_DATE }}{% endraw %}" --draft)
 
           # 2. Call GitHub API to generate raw notes
+          # The API rejects a previous_tag_name that is not an existing tag, so send it
+          # only when the tag exists. When the repo has no tags, PREVIOUS_TAG is the SHA
+          # of the first commit; leave previous_tag_name out in that case. If the user
+          # entered a previous_version that is not a tag, fail the job.
+          PREV_TAG_ARGS=()
+          if git rev-parse -q --verify "refs/tags/{% raw %}${{ env.PREVIOUS_TAG }}{% endraw %}" > /dev/null; then
+            PREV_TAG_ARGS=(-f previous_tag_name="{% raw %}${{ env.PREVIOUS_TAG }}{% endraw %}")
+          elif [ -n "{% raw %}${{ github.event.inputs.previous_version }}{% endraw %}" ]; then
+            echo "::error::previous_version '{% raw %}${{ github.event.inputs.previous_version }}{% endraw %}' is not a tag."
+            exit 1
+          fi
+
           RAW_GH_NOTES=$(gh api /repos/{% raw %}${{ github.repository }}{% endraw %}/releases/generate-notes \
             -f tag_name="v{% raw %}${{ env.NEW_VERSION }}{% endraw %}" \
             -f target_commitish="{% raw %}${{ github.event.inputs['target_branch'] == 'main' && 'develop' || github.event.inputs['target_branch'] }}{% endraw %}" \
-            -f previous_tag_name="{% raw %}${{ env.PREVIOUS_TAG }}{% endraw %}" --jq '.body')
+            "${PREV_TAG_ARGS[@]}" --jq '.body')
 
           # 3. Parse usernames (Regex match)
           # We use grep to find "@user" patterns, sort, and uniq them
@@ -174,7 +194,7 @@ jobs:
 
       - name: "Create Pull Request"
         env:
-          GH_TOKEN: "{% raw %}${{ secrets.NTC_LLC_NAUTOBOT_APPS_REPO_WORKFLOW_GH_TOKEN }}{% endraw %}"
+          GH_TOKEN: "{% raw %}${{ secrets.GITHUB_TOKEN }}{% endraw %}"
         run: |
           gh pr create \
             --title "Release v{% raw %}${{ env.NEW_VERSION }}{% endraw %}" \
@@ -184,7 +204,7 @@ jobs:
 
       - name: "Create Draft Release"
         env:
-          GH_TOKEN: "{% raw %}${{ secrets.NTC_LLC_NAUTOBOT_APPS_REPO_WORKFLOW_GH_TOKEN }}{% endraw %}"
+          GH_TOKEN: "{% raw %}${{ secrets.GITHUB_TOKEN }}{% endraw %}"
         run: |
           if [[ "{% raw %}${{ github.event.inputs.bump_rule }}{% endraw %}" == "prerelease" ]]; then
             RELEASE_FLAGS="--prerelease"

@@ -1,0 +1,108 @@
+---
+# Cloud compatibility check: caller workflow for Nautobot app repos in networktocode-llc.
+#
+# The workflow runs in this repo's CI against this checkout. It pulls the released Cloud image with
+# GITHUB_TOKEN, so this repo must be listed with Read under the ncloud-nautobot package's
+# "Manage Actions access". The harness is copied out of the image, so it matches the image under test.
+#
+# The job fails when the app does not install, start or serve on the Cloud image. It blocks a merge only
+# if a repo makes it a required check. When this repo cannot pull the image, the job passes with a warning.
+name: "Cloud Compatibility"
+
+on:  # yamllint disable-line rule:truthy
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: "read"
+  packages: "read"
+
+concurrency:
+  group: "cloud-compat-{% raw %}${{ github.ref }}{% endraw %}"
+  cancel-in-progress: true
+
+env:
+  BASE_IMAGE: "ghcr.io/networktocode-llc/ncloud-nautobot"
+  # ncloud-nautobot tags `latest` only when it builds a release.
+  BASE_IMAGE_TAG: "latest"
+  SMOKE_MODE: "app"
+
+jobs:
+  cloud-compat:
+    runs-on: "ubuntu-latest"
+    timeout-minutes: 45
+    steps:
+      - name: "Check out"
+        uses: "actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1"  # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: "Pull Cloud base image"
+        id: "pull"
+        env:
+          GH_TOKEN: "{% raw %}${{ secrets.GITHUB_TOKEN }}{% endraw %}"
+        run: |
+          if ! echo "${GH_TOKEN}" | docker login ghcr.io -u "{% raw %}${{ github.actor }}{% endraw %}" --password-stdin; then
+            echo "status=login-failed" >> "${GITHUB_OUTPUT}"
+            exit 0
+          fi
+          if docker pull "${BASE_IMAGE}:${BASE_IMAGE_TAG}"; then
+            echo "status=pulled" >> "${GITHUB_OUTPUT}"
+          else
+            echo "status=pull-failed" >> "${GITHUB_OUTPUT}"
+          fi
+
+      - name: "Run smoke test against this checkout"
+        if: "steps.pull.outputs.status == 'pulled'"
+        # TODO: Uncomment or remove. The harness needs these only when this app has private JFrog-hosted dependencies.
+        # env:
+        #   ARTIFACTORY_USERNAME: "{% raw %}${{ secrets.ARTIFACTORY_USERNAME }}{% endraw %}"
+        #   ARTIFACTORY_PASSWORD: "{% raw %}${{ secrets.ARTIFACTORY_PASSWORD }}{% endraw %}"
+        run: |
+          # The image stores the harness as mode 0555, directories included, so a plain docker cp
+          # creates each directory read-only and fails on the first file in it. tar sets directory
+          # modes after their contents, so stream the copy through it, then make the tree writable.
+          mkdir -p "${RUNNER_TEMP}/smoke-test"
+          cid="$(docker create "${BASE_IMAGE}:${BASE_IMAGE_TAG}")"
+          docker cp "${cid}:/opt/nautobot/smoke-test/." - | tar -x -C "${RUNNER_TEMP}/smoke-test"
+          docker rm "${cid}" > /dev/null
+          chmod -R u+w "${RUNNER_TEMP}/smoke-test"
+          APP_PATH="${GITHUB_WORKSPACE}" \
+          APP_REPO="{% raw %}${{ github.repository }}{% endraw %}" \
+          APP_REF="{% raw %}${{ github.event.pull_request.head.sha || github.sha }}{% endraw %}" \
+          MODE="${SMOKE_MODE}" \
+          OUTDIR="${RUNNER_TEMP}/smoke-out" \
+          bash "${RUNNER_TEMP}/smoke-test/cloud-app-smoke.sh"
+
+      # The harness pulls the base image again and builds FROM it, so log out only after it has run.
+      - name: "Log out of GHCR"
+        if: "always()"
+        run: "docker logout ghcr.io"
+
+      - name: "Write the report to the job summary"
+        if: "always()"
+        env:
+          PULL_STATUS: "{% raw %}${{ steps.pull.outputs.status }}{% endraw %}"
+        run: |
+          REPORT="${RUNNER_TEMP}/smoke-out/smoke-report.md"
+          if [ -f "${REPORT}" ]; then
+            cat "${REPORT}" >> "${GITHUB_STEP_SUMMARY}"
+            exit 0
+          fi
+          case "${PULL_STATUS}" in
+            login-failed|pull-failed) REASON="Cannot pull the Cloud base image. Ask a package admin to add this repository with Read under the ncloud-nautobot package's Actions access" ;;
+            *) REASON="The check did not produce a result" ;;
+          esac
+          printf '## ⚠️ Unable to check Cloud compatibility\n\n%s.\n' "${REASON}" >> "${GITHUB_STEP_SUMMARY}"
+          echo "::warning title=Cloud compatibility not checked::${REASON}."
+
+      - name: "Upload logs"
+        if: "always() && steps.pull.outputs.status == 'pulled'"
+        uses: "actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9"  # v7.0.2
+        with:
+          name: "cloud-compat-result"
+          path: |
+            {% raw %}${{ runner.temp }}{% endraw %}/smoke-out/smoke-result.json
+            {% raw %}${{ runner.temp }}{% endraw %}/smoke-out/smoke-report.md
+            {% raw %}${{ runner.temp }}{% endraw %}/smoke-out/logs/
+          if-no-files-found: "warn"

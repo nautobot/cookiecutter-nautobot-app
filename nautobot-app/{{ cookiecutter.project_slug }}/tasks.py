@@ -12,17 +12,30 @@ See the License for the specific language governing permissions and
 limitations under the License.
 """
 
+import concurrent.futures
+import json
 import os
 import re
+import shlex
 import shutil
 import sys
 from functools import partial
 from pathlib import Path
 from time import sleep
+{%- if cookiecutter.__commercial %}
+from urllib.parse import urlsplit
+{%- endif %}
 
 from invoke.collection import Collection
 from invoke.exceptions import Exit, UnexpectedExit
 from invoke.tasks import task as invoke_task
+
+ORIGINAL_COMPOSE_FILES = [
+    "docker-compose.base.yml",
+    "docker-compose.redis.yml",
+    "docker-compose.postgres.yml",
+    "docker-compose.dev.yml",
+]
 
 
 def is_truthy(arg):
@@ -54,16 +67,17 @@ namespace.configure(
     {
         "{{ cookiecutter.app_name }}": {
             "nautobot_ver": "{{ min_nautobot_version }}",
+{%- if cookiecutter.__commercial %}
+            # Nautobot installed in the playwright image, for nautobot.playwright (3.3 or later).
+            # It does not have to match nautobot_ver: the stack can run an older release while this is develop.
+            "playwright_nautobot_ver": "develop",
+{%- endif %}
             "project_name": "{{ cookiecutter.app_slug }}",
             "python_ver": "3.12",
             "local": False,
+            "ephemeral_ports": False,
             "compose_dir": os.path.join(os.path.dirname(__file__), "development"),
-            "compose_files": [
-                "docker-compose.base.yml",
-                "docker-compose.redis.yml",
-                "docker-compose.postgres.yml",
-                "docker-compose.dev.yml",
-            ],
+            "compose_files": ORIGINAL_COMPOSE_FILES.copy(),
             "compose_http_timeout": "86400",
         }
     }
@@ -110,6 +124,22 @@ def task(function=None, *args, **kwargs):
         return task_wrapper(function)
     # The decorator was called with arguments
     return task_wrapper
+{%- if cookiecutter.__commercial %}
+
+
+def _locked_version(package):
+    """Return the exact version poetry.lock pins for *package*, or "" before the lock exists or lists it.
+
+    The images install the versions that poetry.lock pins. An empty value lets every other task
+    run on a fresh app that has no lock file yet; the `playwright` task exits with an error instead.
+    """
+    lock_path = os.path.join(os.path.dirname(__file__), "poetry.lock")
+    if not os.path.isfile(lock_path):
+        return ""
+    with open(lock_path, encoding="utf-8") as lock_file:
+        match = re.search(rf'^name = "{re.escape(package)}"\nversion = "([^"]+)"', lock_file.read(), flags=re.MULTILINE)
+    return match.group(1) if match else ""
+{%- endif %}
 
 
 def docker_compose(context, command, **kwargs):
@@ -127,6 +157,22 @@ def docker_compose(context, command, **kwargs):
         "COMPOSE_HTTP_TIMEOUT": context.{{ cookiecutter.app_name }}.compose_http_timeout,
         "NAUTOBOT_VER": context.{{ cookiecutter.app_name }}.nautobot_ver,
         "PYTHON_VER": context.{{ cookiecutter.app_name }}.python_ver,
+{%- if cookiecutter.__commercial %}
+        # Build args for Dockerfile-playwright. The pytest and Playwright versions come from
+        # poetry.lock, so the container and a `local: true` run test with the same versions. The
+        # Nautobot version comes from playwright_nautobot_ver.
+        "PLAYWRIGHT_NAUTOBOT_VER": context.{{ cookiecutter.app_name }}.playwright_nautobot_ver,
+        "PLAYWRIGHT_VER": _locked_version("playwright"),
+        "PYTEST_VER": _locked_version("pytest"),
+        "PYTEST_PLAYWRIGHT_VER": _locked_version("pytest-playwright"),
+{%- endif %}
+{%- if cookiecutter.__commercial %}
+        # Poetry credentials for the private "artifactory-pypi" package source, consumed as
+        # BuildKit secrets in docker-compose.base.yml. Sourced from the shell environment,
+        # falling back to development/creds.env. Defaulted to empty strings because compose
+        # errors on unset environment-sourced secrets.
+        **_artifactory_creds(context),
+{%- endif %}
         **kwargs.pop("env", {}),
     }
     compose_command_tokens = [
@@ -139,6 +185,15 @@ def docker_compose(context, command, **kwargs):
         compose_file_path = os.path.join(context.{{ cookiecutter.app_name }}.compose_dir, compose_file)
         compose_command_tokens.append(f' -f "{compose_file_path}"')
 
+    if (
+        context.{{ cookiecutter.app_name }}.ephemeral_ports
+        and context.{{ cookiecutter.app_name }}.compose_files == ORIGINAL_COMPOSE_FILES
+    ):
+        compose_file_path = os.path.join(
+            context.{{ cookiecutter.app_name }}.compose_dir, "docker-compose.ephemeral-ports.yml"
+        )
+        compose_command_tokens.append(f' -f "{compose_file_path}"')
+
     compose_command_tokens.append(command)
 
     # If `service` was passed as a kwarg, add it to the end.
@@ -146,10 +201,134 @@ def docker_compose(context, command, **kwargs):
     if service is not None:
         compose_command_tokens.append(service)
 
-    print(f'Running docker compose command "{command}"')
+    if "hide" not in kwargs:
+        print(f'Running docker compose command "{command}"')
     compose_command = " ".join(compose_command_tokens)
 
     return context.run(compose_command, env=build_env, **kwargs)
+{%- if cookiecutter.__commercial %}
+
+
+@task(
+    help={
+        "url": "Base URL of the Nautobot instance under test (default: NAUTOBOT_PLAYWRIGHT_URL; the compose stack sets it to http://nautobot:8080).",
+        "username": "Login username for the instance under test (default: NAUTOBOT_PLAYWRIGHT_USERNAME, or admin).",
+        "password": "Login password for the instance under test (default: NAUTOBOT_PLAYWRIGHT_PASSWORD, or admin).",
+        "token": "REST API token for the instance under test (default: NAUTOBOT_PLAYWRIGHT_API_TOKEN, or the dev token).",
+        "headed": "Run the browser headed (visible). Needs a display, so it requires `local: true`.",
+        "pattern": "Only run tests whose names match the given substring (pytest -k).",
+        "show_output": "Show print output from the tests (pytest -s). On by default for --look and --scratch.",
+        "scratch": "Instead of the suite, run the throwaway tests in {{ cookiecutter.app_name }}/tests/scratch/ (gitignored). Combine with --pattern to pick one.",
+        "look": "Instead of the suite, open this path (for example /dcim/devices/) and print a report of it: status, title, headings, console and request problems, visible text, and a screenshot under screenshots/.",
+        "marker": "Only run tests carrying the given pytest mark (pytest -m), e.g. behavioral or 'not behavioral'.",
+    }
+)
+def playwright(  # noqa: PLR0913,PLR0917
+    context,
+    url=None,
+    username=None,
+    password=None,
+    token=None,
+    headed=False,
+    pattern=None,
+    marker=None,
+    look=None,
+    scratch=False,
+    show_output=False,
+):
+    """Run the Playwright tests against a running Nautobot instance, or report on one page with --look.
+
+    Runs in the `playwright` container by default, and on the host when `local` is true in
+    invoke.yml. The host needs `poetry install --with playwright` and
+    `poetry run playwright install chromium`, and is the only place headed mode works.
+    The process running pytest needs nautobot.playwright (Nautobot 3.3 or later). The container
+    installs it from `playwright_nautobot_ver`. The instance under test does not need it.
+    """
+    if not _locked_version("playwright"):
+        raise Exit("poetry.lock does not list playwright. Run `poetry lock` first.", code=1)
+    local = is_truthy(context.{{ cookiecutter.app_name }}.local)
+    if headed and not local:
+        raise Exit(
+            "--headed needs a display, which the container does not have. Set `local: true` in invoke.yml.", code=1
+        )
+    # Traces and screenshots are kept only for failing tests, under test-results/.
+    command = "pytest -p playwright -p base_url --tracing=retain-on-failure --screenshot=only-on-failure"
+    if headed:
+        command += " --headed"
+    if pattern:
+        command += f" -k={shlex.quote(pattern)}"
+    if marker:
+        command += f" -m={shlex.quote(marker)}"
+    # Auto-loading is off so that only the plugins named above load, whatever else the
+    # environment happens to have installed.
+    command_env = {"PYTEST_DISABLE_PLUGIN_AUTOLOAD": "1"}
+    if show_output or look or scratch:
+        command += " -s"
+    # Both directories are outside pytest's testpaths, so pytest collects them only when given
+    # these explicit paths.
+    if look:
+        command += " {{ cookiecutter.app_name }}/tests/look"
+        try:
+            parsed_look = urlsplit(look)
+        except ValueError:
+            parsed_look = None
+        first_segment = "" if parsed_look is None or look.startswith("/") else parsed_look.path.split("/", 1)[0]
+        if (
+            parsed_look is None
+            or parsed_look.scheme
+            or parsed_look.netloc
+            or "." in first_segment
+            or ":" in first_segment
+            or first_segment.startswith("[")
+        ):
+            raise Exit("--look takes a path such as /dcim/devices/; pass the host with --url.", code=1)
+        command_env["NAUTOBOT_PLAYWRIGHT_LOOK"] = look if look.startswith("/") else f"/{look}"
+    if scratch:
+        command += " {{ cookiecutter.app_name }}/tests/scratch"
+    for suffix, value in (("URL", url), ("USERNAME", username), ("PASSWORD", password), ("API_TOKEN", token)):
+        if value:
+            command_env[f"NAUTOBOT_PLAYWRIGHT_{suffix}"] = value
+    run_command(context, command, service="playwright", command_env=command_env, pty=True)
+{%- endif %}
+
+
+@task
+def dump_service_ports_to_disk(context):
+    """Useful for downstream utilities without direct docker access to determine ports.
+
+    This function will sometimes be called asynchronously while containers are still
+    firing up, hence the `attempt` loop.
+    """
+    service_ports = {}
+
+    for _ in range(4):
+        result = docker_compose(context, "ps --format json", hide=True)
+
+        for line in result.stdout.splitlines():
+            try:
+                service_def = json.loads(line)
+                service_name = re.search(
+                    r"com\.docker\.compose\.service=(?P<service>\w+)", service_def["Labels"]
+                ).group("service")
+
+                ports_found = {}
+                for port in service_def["Publishers"]:
+                    if port.get("PublishedPort", 0):
+                        ports_found[port["TargetPort"]] = port["PublishedPort"]
+
+                if ports_found:
+                    service_ports[service_name] = ports_found
+            except (json.decoder.JSONDecodeError, AttributeError, IndexError, KeyError):
+                continue
+
+        # Confirm nautobot has started
+        if set(["nautobot"]).issubset(service_ports.keys()):
+            break
+
+        sleep(15)
+
+    with open(".service_ports.json", "w", encoding="utf-8") as file:
+        json.dump(service_ports, file, indent=4)
 
 
 def run_command(context, command, service="nautobot", **kwargs):
@@ -165,17 +344,26 @@ def run_command(context, command, service="nautobot", **kwargs):
         # Check if service is running, no need to start another container to run a command
         docker_compose_status = "ps --services --filter status=running"
         results = docker_compose(context, docker_compose_status, hide="out")
-
+{% if cookiecutter.__commercial %}
+        # Forward each variable by name and hand the values to compose through the process
+        # environment, so the echoed command never shows a value (passwords and tokens included).
+{%- endif %}
         command_env_args = ""
         if "command_env" in kwargs:
             command_env = kwargs.pop("command_env")
+{%- if cookiecutter.__commercial %}
+            kwargs["env"] = {**kwargs.get("env", {}), **command_env}
+            for key in command_env:
+                command_env_args += f' --env="{key}"'
+{%- else %}
             for key, value in command_env.items():
                 command_env_args += f' --env="{key}={value}"'
+{%- endif %}
 
         if service in results.stdout:
             compose_command = f"exec{command_env_args} {service} {command}"
         else:
-            compose_command = f"run{command_env_args} --rm --entrypoint='{command}' {service}"
+            compose_command = f"run{command_env_args} --rm --entrypoint={shlex.quote(command)} {service}"
 
         pty = kwargs.pop("pty", True)
 
@@ -189,9 +377,16 @@ def run_command(context, command, service="nautobot", **kwargs):
     help={
         "force_rm": "Always remove intermediate containers",
         "cache": "Whether to use Docker's cache when building the image (defaults to enabled)",
+{%- if cookiecutter.__commercial %}
+        "playwright": "Build the playwright image instead. It sits behind a compose profile, so a plain build skips it.",
+{%- endif %}
     }
 )
+{%- if cookiecutter.__commercial %}
+def build(context, force_rm=False, cache=True, playwright=False):
+{%- else %}
 def build(context, force_rm=False, cache=True):
+{%- endif %}
     """Build Nautobot docker image."""
     command = "build"
 
@@ -199,11 +394,36 @@ def build(context, force_rm=False, cache=True):
         command += " --no-cache"
     if force_rm:
         command += " --force-rm"
+{%- if cookiecutter.__commercial %}
+
+    if playwright:
+        # `compose run` only builds this image when its tag is missing, and the tag does not change
+        # when Dockerfile-playwright is edited or `develop` moves, so this flag rebuilds it explicitly.
+        version = context.{{ cookiecutter.app_name }}.playwright_nautobot_ver
+        print(f"Building the playwright image with Nautobot {version}...")
+        docker_compose(context, f"--profile playwright {command} playwright")
+        return
+{%- endif %}
 
     print(f"Building Nautobot with Python {context.{{ cookiecutter.app_name }}.python_ver}...")
     docker_compose(context, command)
 
+{% if cookiecutter.__commercial %}
+def _artifactory_creds(context):
+    """Resolve Artifactory credentials from the shell environment, falling back to development/creds.env."""
+    creds = {"POETRY_HTTP_BASIC_ARTIFACTORY_PYPI_USERNAME": "", "POETRY_HTTP_BASIC_ARTIFACTORY_PYPI_PASSWORD": ""}
+    creds_env_path = os.path.join(context.{{ cookiecutter.app_name }}.compose_dir, "creds.env")
+    if os.path.isfile(creds_env_path):
+        with open(creds_env_path, encoding="utf-8") as creds_env_file:
+            for line in creds_env_file:
+                key, _, value = line.strip().partition("=")
+                if key in creds:
+                    creds[key] = value.strip("\"'")
+    for key in creds:
+        creds[key] = os.environ.get(key) or creds[key]
+    return creds
 
+{% endif %}
 def _ensure_creds_env_file(context):
     """Ensure that the development/creds.env file exists."""
     if not os.path.exists(
@@ -299,7 +519,9 @@ def debug(context, service=None):
     """Start specified or all services and its dependencies in debug mode."""
     service = " ".join(service) if service else ""
     print(f"Starting {service or 'all services'} in debug mode...")
-    docker_compose(context, "up", service=service)
+    with concurrent.futures.ThreadPoolExecutor() as executor:
+        executor.submit(dump_service_ports_to_disk, context)
+        docker_compose(context, "up", service=service)
 
 
 @task(
@@ -313,6 +535,7 @@ def start(context, service=None):
     service = " ".join(service) if service else ""
     print(f"Starting {service or 'all services'} in detached mode...")
     docker_compose(context, "up --detach", service=service)
+    dump_service_ports_to_disk(context)
 
 
 @task(
@@ -736,7 +959,7 @@ def build_and_check_docs(context):
 @task(name="help")
 def help_task(context):
     """Print the help of available tasks."""
-    import tasks  # pylint: disable=all
+    import tasks  # noqa: PLC0415  # pylint: disable=all
 
     root = Collection.from_module(tasks)
     for task_name in sorted(root.task_names):
@@ -848,7 +1071,7 @@ def autoformat(context):
     },
     iterable=["action", "target"],
 )
-def ruff(context, action=None, target=None, fix=False, diff=False, output_format="concise"):  # noqa: PLR0913
+def ruff(context, action=None, target=None, fix=False, diff=False, output_format="concise"):  # noqa: PLR0913,PLR0917
     """Run ruff to perform code formatting and/or linting."""
     if not action:
         action = ["lint", "format"]
@@ -948,10 +1171,10 @@ def markdownlint(context, fix=False):
     """Lint Markdown files."""
     # note: at the time of this writing, the `--fix` option is in pending state for pymarkdown on both rules.
     if fix:
-        command = "pymarkdown fix --recurse docs *.md"
+        command = "pymarkdown fix --recurse changes docs *.md"
         run_command(context, command)
     # fix mode doesn't scan/report issues it can't fix, so always run scan even after fixing
-    command = "pymarkdown scan --recurse docs *.md"
+    command = "pymarkdown scan --recurse changes docs *.md"
     run_command(context, command)
 
 
@@ -987,7 +1210,7 @@ def generate_test_data(context, flush=False, database=None):
         "skip_docs_build": "Skip building the documentation before running tests.",
     }
 )
-def unittest(  # noqa: PLR0913
+def unittest(  # noqa: PLR0913,PLR0917
     context,
     keepdb=False,
     label="{{ cookiecutter.app_name }}",

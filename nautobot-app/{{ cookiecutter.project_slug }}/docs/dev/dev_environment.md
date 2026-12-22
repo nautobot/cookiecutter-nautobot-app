@@ -19,6 +19,7 @@ The [Invoke](http://www.pyinvoke.org/) library is used to provide some helper co
 - `local`: a boolean flag indicating if invoke tasks should be run on the host or inside the docker containers (default: False, commands will be run in docker containers)
 - `compose_dir`: the full path to a directory containing the project compose files
 - `compose_files`: a list of compose files applied in order (see [Multiple Compose files](https://docs.docker.com/compose/extends/#multiple-compose-files) for more information)
+- `ephemeral_ports`: Setting this value to `true` and not using any custom compose files will make all Nautobot containers with published ports expose themselves with dynamic ports. This is useful when running multiple Nautobot versions at the same time on the same machine so you won't experience system port conflicts. If setting `compose_files`, this will have no effect so please ensure to manually add the applicable `docker-compose.ephemeral-ports.yml` file or files to your list.
 
 Using **Invoke** these configuration options can be overridden using [several methods](https://docs.pyinvoke.org/en/stable/concepts/configuration.html). Perhaps the simplest is setting an environment variable `INVOKE_{{ cookiecutter.app_name.upper() }}_VARIABLE_NAME` where `VARIABLE_NAME` is the variable you are trying to override. The only exception is `compose_files`, because it is a list it must be overridden in a YAML file. There is an example `invoke.yml` (`invoke.example.yml`) in this directory which can be used as a starting point.
 
@@ -44,6 +45,8 @@ invoke start
 ```
 
 The Nautobot server can now be accessed at [http://localhost:8080](http://localhost:8080) and the live documentation at [http://localhost:8001](http://localhost:8001).
+
+Every `invoke start` and `invoke debug` writes the published host port mappings to `.service_ports.json`, listing only the services that publish a port to the host. When ephemeral ports are enabled, Docker assigns dynamic host ports and this file captures the resulting values; with fixed ports it captures the static values instead. You can also inspect them with `invoke ps` or `docker compose port`, for example `docker compose port nautobot 8080`. To enable ephemeral ports with an environment variable, set `INVOKE_{{ cookiecutter.app_name.upper() }}_EPHEMERAL_PORTS=1`; to disable them, unset the environment variable, set it to an empty value, or set it to `0`.
 
 To either stop or destroy the development environment use the following options.
 
@@ -129,6 +132,9 @@ Each command can be executed with `invoke <command>`. All commands support the a
   unittest         Run Django unit tests for the app.
   djlint           Run djlint to perform django template linting.
   djhtml           Run djhtml to perform django template formatting.
+{%- if cookiecutter.__commercial %}
+  playwright       Run the Playwright tests against a running Nautobot instance.
+{%- endif %}
 ```
 
 ## Project Overview
@@ -168,6 +174,28 @@ First, you may create/overwrite the `development/creds.env` file - it stores a b
 ```shell
 cp development/creds.example.env development/creds.env
 ```
+{%- if cookiecutter.__commercial %}
+
+### Artifactory credentials for private dependencies
+
+Packages published to Network to Code's private JFrog Artifactory PyPI repository rather than public PyPI are resolved through the `artifactory-pypi` source defined in `pyproject.toml`, which requires authentication.
+
+Add your Artifactory credentials to `development/creds.env` alongside the other development credentials:
+
+```shell
+POETRY_HTTP_BASIC_ARTIFACTORY_PYPI_USERNAME="your-artifactory-username"
+POETRY_HTTP_BASIC_ARTIFACTORY_PYPI_PASSWORD="your-artifactory-api-token"
+```
+
+Alternatively, export the same variables in the shell you run `invoke` commands from; the shell environment takes precedence over `creds.env`:
+
+```shell
+export POETRY_HTTP_BASIC_ARTIFACTORY_PYPI_USERNAME="your-artifactory-username"
+export POETRY_HTTP_BASIC_ARTIFACTORY_PYPI_PASSWORD="your-artifactory-api-token"
+```
+
+These are the same variables Poetry reads natively for HTTP basic authentication against the `artifactory-pypi` source, so a single pair of credentials covers both running Poetry directly on your host and the containerized workflow: `invoke build` passes them to the image build as Docker BuildKit secrets, so they are never written into image layers. If they are unset, the build still succeeds as long as no dependency is pinned to the `artifactory-pypi` source; Poetry cannot install a package pinned to that source without valid credentials.
+{%- endif %}
 
 ### Invoke - Building the Docker Image
 
@@ -466,6 +494,20 @@ To run an individual test, you can run any or all of the following:
 ➜ invoke ruff
 ➜ invoke pylint
 ```
+
+### Browser Tests and Screenshots
+{%- if cookiecutter.__commercial %}
+
+The Playwright suite in `{{ cookiecutter.app_name }}/tests/integration/` drives a real browser against the development stack. [Running the Playwright Tests](playwright.md) covers how to run it, and the `testing-nautobot-ui` skill shows how to take a screenshot with it.
+{%- endif %}
+
+#### Keeping the Debug Toolbar Out of the Way
+
+When `NAUTOBOT_DEBUG` is enabled, the development server adds [django-debug-toolbar](https://django-debug-toolbar.readthedocs.io/). Its floating handle sits on top of the page, which can interfere with clicks and shows up in screenshots. The development config (`development/nautobot_config.py`) provides two ways to disable the toolbar:
+
+- **Per request**: Add the `X-Disable-Debug-Toolbar` header to the request. The response will be rendered without the toolbar. This works with any client (Playwright, curl, load-testing tools).
+
+- **For the whole server**: Set `NAUTOBOT_SHOW_DJDT_TOOLBAR` to a falsy value (`false`, `0`) in `development/development.env`, then restart the `nautobot` service. This disables the toolbar for all requests. Comment out the setting to restore the default behavior, which is enabled.
 
 ### App Configuration Schema
 

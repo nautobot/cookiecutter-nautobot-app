@@ -15,7 +15,6 @@ classifiers = [
     "Intended Audience :: Developers",
     "Development Status :: 5 - Production/Stable",
     "Programming Language :: Python :: 3",
-    "Programming Language :: Python :: 3.10",
     "Programming Language :: Python :: 3.11",
     "Programming Language :: Python :: 3.12",
     "Programming Language :: Python :: 3.13",
@@ -30,7 +29,7 @@ include = [
 ]
 
 [tool.poetry.dependencies]
-python = ">=3.10,<3.15"
+python = ">=3.11,<3.15"
 # Used for local development
 nautobot = ">={{ min_nautobot_version }},<{{ upper_bound_nautobot_version }}"
 nautobot-ssot = ">=4.0.0,<5.0.0"
@@ -43,17 +42,16 @@ ipython = "*"
 pylint = "*"
 pylint-django = ">=2.5.4"
 pylint-nautobot = ">=0.3.1"
-ruff = "0.5.5"
+ruff = "0.16.4"
 yamllint = "*"
 # Python implementation of markdownlint
 pymarkdownlnt = "~0.9.30"
 Markdown = "*"
-towncrier = ">=23.6.0,<=24.8.0"
+towncrier = ">=26.9.0,<=26.10.0"
 to-json-schema = "*"
 jsonschema = "*"
 djlint = ">=1.36.4,<2.0.0"
 djhtml = ">=3.0.8,<4.0.0"
-tomli = { version = "*", markers = "python_version < '3.11'" }  # tomli is included in the stdlib as of Python 3.11
 
 [tool.poetry.group.docs.dependencies]
 # Render custom markdown for version added/changed/remove notes
@@ -171,51 +169,32 @@ start_string = "<!-- towncrier release notes start -->"
 issue_format = "[#{issue}]({{ cookiecutter.repo_url }}/issues/{issue})"
 
 [[tool.towncrier.type]]
-directory = "breaking"
 name = "Breaking Changes"
-showcontent = true
+directory = "breaking"
 
 [[tool.towncrier.type]]
-directory = "security"
 name = "Security"
-showcontent = true
 
 [[tool.towncrier.type]]
-directory = "added"
 name = "Added"
-showcontent = true
 
 [[tool.towncrier.type]]
-directory = "changed"
 name = "Changed"
-showcontent = true
 
 [[tool.towncrier.type]]
-directory = "deprecated"
 name = "Deprecated"
-showcontent = true
 
 [[tool.towncrier.type]]
-directory = "removed"
 name = "Removed"
-showcontent = true
 
 [[tool.towncrier.type]]
-directory = "fixed"
 name = "Fixed"
-showcontent = true
 
 [[tool.towncrier.type]]
-directory = "dependencies"
 name = "Dependencies"
-showcontent = true
 
 [[tool.towncrier.type]]
-directory = "documentation"
 name = "Documentation"
-showcontent = true
 
 [[tool.towncrier.type]]
-directory = "housekeeping"
 name = "Housekeeping"
-showcontent = true
