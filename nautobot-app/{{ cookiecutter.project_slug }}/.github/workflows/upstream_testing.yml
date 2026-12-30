@@ -5,6 +5,11 @@ on:  # yamllint disable-line rule:truthy rule:comments
   schedule:
     - cron: "0 4 */2 * *"  # every other day at 4 AM
   workflow_dispatch:
+    inputs:
+      app_branch:
+        description: "The app branch to test against core develop and next. Leave it empty to test the branches in the matrix."
+        required: false
+        default: ""
 
 jobs:
   upstream-test:
@@ -14,6 +19,8 @@ jobs:
         include:
           - nautobot_branch: "develop"
             app_branch: "main"
+          - nautobot_branch: "develop"
+            app_branch: "develop"
           - nautobot_branch: "next"
             app_branch: "main"
           - nautobot_branch: "next"
@@ -27,4 +34,4 @@ jobs:
       invoke_context_name: "{{ cookiecutter.app_name.upper() }}"
       app_name: "{{ cookiecutter.app_slug }}"
       nautobot_branch: "{% raw %}${{ matrix.nautobot_branch }}{% endraw %}"
-      app_branch: "{% raw %}${{ matrix.app_branch }}{% endraw %}"
+      app_branch: "{% raw %}${{ (matrix.nautobot_branch != 'ltm-2.4' && inputs.app_branch) || matrix.app_branch }}{% endraw %}"
