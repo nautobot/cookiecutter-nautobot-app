@@ -1,0 +1,1 @@
+Added to all four app templates a `tests/test_job_run.py` file that runs the Job run tests from Nautobot core on each Job in the app.
