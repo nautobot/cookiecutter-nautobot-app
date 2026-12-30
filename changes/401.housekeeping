@@ -1,0 +1,2 @@
+Add `lint` task to `tasks.py`.
+Fix `djhtml` to allow missing templates folder.

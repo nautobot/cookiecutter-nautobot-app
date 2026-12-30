@@ -19,6 +19,7 @@ import re
 import shlex
 import shutil
 import sys
+from functools import partial
 from pathlib import Path
 from time import sleep
 {%- if cookiecutter.__commercial %}
@@ -1134,13 +1135,19 @@ def djlint(context, target=None):
 @task(
     help={
         "check": "Run djhtml in check mode.",
+        "fix": "Run djhtml and correct issues. Defaults to True for compatibility.",
     },
 )
-def djhtml(context, check=False):
+def djhtml(context, check=False, fix=True):
     """Run djhtml to format Django HTML templates."""
+    templates_dir = Path(__file__).absolute().parent / "{{ cookiecutter.app_name }}" / "templates"
+    if not templates_dir.is_dir():
+        print("No templates directory found, skipping djhtml.")
+        return
+
     command = "djhtml -t 4 {{ cookiecutter.app_name }}/templates/"
 
-    if check:
+    if check or not fix:
         command += " --check"
 
     exit_code = 0 if run_command(context, command, warn=True) else 1
@@ -1308,6 +1315,43 @@ def tests(context, failfast=False, keepdb=False, no_input=False, lint_only=False
         unittest_coverage(context)
         coverage_lcov(context)
     print("All tests have passed!")
+
+
+@task(
+    help={"fix": "Automatically apply formatting and linting recommendations where supported. May not fix all issues."}
+)
+def lint(context, fix=False):
+    """Run all linters."""
+    linters = (
+        partial(hadolint, context),
+        partial(markdownlint, context, fix=fix),
+        partial(yamllint, context),
+        partial(ruff, context, fix=fix),
+        partial(pylint, context),
+        partial(djhtml, context, fix=fix),
+        partial(djlint, context),
+        partial(check_migrations, context),
+        partial(build_and_check_docs, context),
+    )
+
+    exception_group = []
+
+    # Run each linter even if preceeding linter has failure
+    for linter in linters:
+        try:
+            linter()
+        except Exception as exception:
+            exception_group.append((linter.func.__name__, exception))
+
+    if len(exception_group) > 0:
+        exception_messages = [
+            f"----- {linter_name} -----\n" + str(exception) for linter_name, exception in exception_group
+        ]
+        output_string = "\n".join(exception_messages)
+        print("-" * 80)
+        print("Lint Errors Detected")
+        print("-" * 80)
+        raise Exit(output_string)
 
 
 @task
