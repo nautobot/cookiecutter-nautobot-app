@@ -30,6 +30,16 @@ jobs:
       INVOKE_{{ cookiecutter.app_name.upper() }}_PYTHON_VER: "{% raw %}${{ matrix.python-version }}{% endraw %}"
       INVOKE_{{ cookiecutter.app_name.upper() }}_NAUTOBOT_VER: "{% raw %}${{ matrix.nautobot-version }}{% endraw %}"
     steps:
+      - name: "Free disk space for the Nautobot and Playwright images"
+        if: "runner.environment == 'github-hosted' && runner.os == 'Linux'"
+        run: |
+          # Clean up unused preinstalled libraries on the github runner to free up enough space to build our docker images
+          df -h /
+          sudo rm -rf -- /usr/local/lib/android        # Android SDK
+          sudo rm -rf -- /usr/share/dotnet             # .NET
+          sudo rm -rf -- /usr/local/.ghcup             # Haskell
+          sudo rm -rf -- /opt/hostedtoolcache/CodeQL   # CodeQL
+          df -h /
       - name: "Check out repository code"
         uses: "actions/checkout@v4"
       - name: "Setup environment"

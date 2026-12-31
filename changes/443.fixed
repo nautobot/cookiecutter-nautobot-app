@@ -1,0 +1,1 @@
+Fixed the commercial template's Playwright workflow running out of disk space by deleting unused preinstalled software from the GitHub-hosted runner before the image builds.
